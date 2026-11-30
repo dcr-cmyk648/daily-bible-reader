@@ -1,3 +1,11 @@
+## 2026-11-30T01:22:09.443Z — Genesis 50 and Psalm 10 Henry coverage restored
+
+The evening CIM unblock check passed the unchanged pinned reviewer process-identity probe in 501 ms. A sandboxed self-query returned Access denied immediately. Together with the reported host-wide WMI hang and subsequent outside-sandbox recovery, the results distinguish the earlier scoped timeouts from the sandbox’s access restriction. The validator’s Windows query already has a 10-second subprocess timeout, and the separate Windows owner inventory has a 30-second limit.
+
+Genesis 50 resumed its preserved approval through recover_publish. Psalm 10 and Proverbs 3:1–2 completed a fresh independent Sol 6.2 high review of all 20 records. The first review session could not open its files, so the review received the verified evidence directly. Seventeen replacement blurbs passed final review, including one wording adjustment to Psalm 10:15 verified against the same cited source.
+
+Each reading passed all six offline gates, including 475 tests. Immutable metadata and manifest-last promotion passed exact Drive readback, restricted sharing checks and authenticated v34 single and batch payload equality. Native status recorded both readings as published. The Nov 29–Dec 6 window has 8/8 devotionals and 8/8 complete Henry layers, with seven complete future days. The Ready heartbeat passed exact manifest readback and authenticated summary and timestamps. v34 exposes the aggregate status and omits detailed lane receipts.
+
 ## 2026-11-24 — Study preparation status refreshed after verified publication
 
 The stored heartbeat still counted two condensed Henry layers after supervised publications. The raw daily lane recorded a November 24 success while the reader-facing aggregate still showed November 18. Supervised pointer promotion preserved the old heartbeat and subsequent no-op wrappers carried forward the old aggregate. After both publication workers finished and the transaction and lease checks were clear, a status-only update preserved all 116 reading pointers. Exact Drive bytes and authenticated token v34 readback showed eight devotionals and eight Henry layers through December 1, seven complete future days, and both run timestamps at 10:12:05 Eastern. The readiness panel is hidden on a fresh load.

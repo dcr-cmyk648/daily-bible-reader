@@ -33,14 +33,15 @@ async function scenario(day, devotionalCount, completeCount, lastRunAt) {
 }
 
 function rendered(readiness, service, owner = true) {
-  const nodes = Object.fromEntries(["contentReadinessAlert", "contentReadinessTitle", "contentReadinessMessage"].map(id => [id, {dataset: {}, setAttribute(name, value) {this[name] = value;}}]));
+  let notice;
   const source = fs.readFileSync(require.resolve("../app/frontend/app.js"), "utf8");
-  const box = {state: {bootstrap: {preparationStatus: service}}, element: id => nodes[id],
+  const box = {state: {bootstrap: {preparationStatus: service}},
+    setReaderStatus: (key, message, options) => { notice = {key, message, ...options}; },
     contentDiagnosticsArePrivateToOwner: () => owner, preparationNotice: app.preparationNotice};
   vm.createContext(box);
   vm.runInContext(source.slice(source.indexOf("  function renderContentReadiness("), source.indexOf("  function renderSelectedDay(")), box);
   box.renderContentReadiness(readiness);
-  return nodes;
+  return notice;
 }
 
 test("fabricated October 6/8/10 windows render amber/red/red and name the actual stale/fallback condition", async () => {
@@ -53,12 +54,13 @@ test("fabricated October 6/8/10 windows render amber/red/red and name the actual
     assert.equal(readiness.state, severity);
     assert.equal(readiness.completeFutureDays, Math.max(0, complete - 1));
     assert.equal(readiness.henryMissingCount, devotional - complete);
-    const nodes = rendered(readiness, input.service);
-    assert.equal(nodes.contentReadinessAlert.dataset.state, severity);
-    assert.match(nodes.contentReadinessMessage.textContent, /Verse-by-verse commentary missing/);
-    assert.match(nodes.contentReadinessMessage.textContent, /full-commentary links/);
-    if (day === 10) assert.match(nodes.contentReadinessTitle.textContent, /hasn't run since Oct 5/);
-    const short = rendered(readiness, input.service, false).contentReadinessMessage.textContent;
+    const notice = rendered(readiness, input.service);
+    assert.equal(notice.key, "preparation");
+    assert.equal(notice.urgent, severity === "critical");
+    assert.match(notice.message, /Verse-by-verse commentary missing/);
+    assert.match(notice.message, /full-commentary links/);
+    if (day === 10) assert.match(notice.title, /hasn't run since Oct 5/);
+    const short = rendered(readiness, input.service, false).message;
     assert.match(short, /verse commentary/);
     assert.doesNotMatch(short, /V2_AUTHOR|henry primary|operational|owner action/);
   }
@@ -87,11 +89,11 @@ test("seven of eight published studies stay amber even when every downloaded pay
   assert.equal(readiness.devotionalMissingCount, 1);
   assert.equal(readiness.state, "warning");
   const owner = rendered(readiness, input.service);
-  assert.equal(owner.contentReadinessAlert.hidden, false);
-  assert.match(owner.contentReadinessMessage.textContent, /1 of 8 studies unavailable/);
+  assert.equal(owner.urgent, false);
+  assert.match(owner.message, /1 of 8 studies unavailable/);
   const shared = rendered(readiness, input.service, false);
-  assert.equal(shared.contentReadinessAlert.hidden, false);
-  assert.match(shared.contentReadinessMessage.textContent, /upcoming study buffer is incomplete/);
+  assert.equal(shared.urgent, false);
+  assert.match(shared.message, /upcoming study buffer is incomplete/);
 });
 
 test("a fully complete shorter end-of-plan window is green without demanding seven nonexistent future days", () => {

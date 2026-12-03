@@ -253,9 +253,21 @@ h3 {
   white-space: nowrap;
 }
 
-.sync-label {
-  color: var(--muted);
-  font-size: 0.76rem;
+.sync-label,
+#calendarStatus,
+#contentReadinessAlert,
+#scriptureState,
+#draftStatus,
+#highlightStatus {
+  display: none;
+}
+
+#authStatus {
+  display: block;
+  overflow: hidden;
+  max-width: 18rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .page-shell {
@@ -326,19 +338,6 @@ h3 {
   background: #30291a;
 }
 
-.scripture-state-link {
-  display: block;
-  color: inherit;
-  text-decoration: none;
-}
-
-.scripture-state-link[href] {
-  cursor: pointer;
-  text-decoration: underline;
-  text-decoration-thickness: 0.08em;
-  text-underline-offset: 0.16em;
-}
-
 .state-banner {
   margin-bottom: 1rem;
 }
@@ -385,7 +384,6 @@ h3 {
 }
 
 .calendar-card,
-.content-readiness-alert,
 .selected-day-card,
 .reading-card,
 .discussion-card,
@@ -395,31 +393,6 @@ h3 {
   border-radius: 0.8rem;
   background: var(--surface-raised);
   box-shadow: var(--shadow);
-}
-
-.content-readiness-alert {
-  margin-top: 1rem;
-  padding: 0.85rem 1rem;
-  border-color: #82683e;
-  color: #f3dfb8;
-  background: #2d281d;
-}
-
-.content-readiness-alert[data-state="critical"],
-.content-readiness-alert[data-state="approval"] {
-  border-color: #965d5d;
-  color: #ffd1d1;
-  background: #3c2424;
-}
-
-.content-readiness-alert h2 {
-  margin-bottom: 0.2rem;
-  font-size: 1.05rem;
-}
-
-.content-readiness-alert p:last-child {
-  margin-bottom: 0;
-  font-size: 0.82rem;
 }
 
 .calendar-card {
@@ -573,11 +546,6 @@ h3 {
   color: #e7b36c;
 }
 
-.calendar-status {
-  margin: 0;
-  padding: 0.8rem 1rem 0;
-}
-
 .calendar-legend {
   display: flex;
   align-items: center;
@@ -668,6 +636,10 @@ h3 {
 
 .selected-day-verse .muted {
   font-size: 0.72rem;
+}
+
+#selectedDayVerseStatus:empty {
+  display: none;
 }
 
 .selected-day-esv-notice {
@@ -1040,14 +1012,6 @@ h3 {
 
 .highlight-popover-list > p {
   margin: 0;
-}
-
-#highlightStatus {
-  margin: 0 0 0.75rem;
-}
-
-#highlightStatus:empty {
-  display: none;
 }
 
 .verse-commentary-card,
@@ -1600,6 +1564,13 @@ summary {
   font-size: 0.74rem;
 }
 
+.comment-meta > * {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .comment-body {
   margin: 0.65rem 0;
   white-space: pre-wrap;
@@ -1800,7 +1771,7 @@ input[type="password"] {
     min-height: 2.6rem;
   }
 
-  .header-status .status-pill {
+  .header-status #authStatus {
     display: none;
   }
 
@@ -1894,17 +1865,104 @@ input[type="password"] {
   }
 }
 
-.commentary-refresh-status {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem 0.75rem;
-  margin-top: 0.75rem;
-  color: var(--muted);
+#readerStatus,
+#appMain > .update-panel {
+  position: fixed;
+  z-index: 75;
+  right: max(0.65rem, env(safe-area-inset-right));
+  bottom: max(0.65rem, env(safe-area-inset-bottom));
+  width: min(23rem, calc(100% - max(1.3rem, env(safe-area-inset-left) + env(safe-area-inset-right))));
+  margin: 0;
+}
+
+[data-verse-details] #readerStatus {
+  top: max(0.65rem, env(safe-area-inset-top));
+  bottom: auto;
+}
+
+#readerStatus details {
+  border: 1px solid var(--line-strong);
+  border-radius: 0.6rem;
+  background: var(--surface-raised);
+  box-shadow: var(--shadow);
   font-size: 0.85rem;
 }
 
-.commentary-refresh-status[hidden] { display: none; }
-.commentary-refresh-status button { min-height: 44px; padding: 0.4rem 0.65rem; font-size: inherit; }
-.commentary-refresh-status[data-state="failed"],
-.commentary-refresh-status[data-state="retrying"] { color: var(--accent); }
+#readerStatus[data-state="critical"] details {
+  border-color: #c47a7a;
+}
+
+#readerStatus summary {
+  display: flex;
+  height: 2.75rem;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0 0.8rem;
+  list-style: none;
+  cursor: pointer;
+}
+
+#readerStatus summary::-webkit-details-marker {
+  display: none;
+}
+
+#readerStatus summary::after {
+  margin-left: auto;
+  content: "+";
+}
+
+#readerStatus details[open] summary::after {
+  content: "−";
+}
+
+#readerStatus summary span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reader-status-messages {
+  max-height: min(40vh, 18rem);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.reader-status-messages > section {
+  padding: 0.65rem 0.8rem;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+}
+
+.reader-status-messages .update-panel {
+  display: block;
+  margin: 0;
+}
+
+.reader-status-messages p {
+  margin: 0 0 0.4rem;
+  overflow-wrap: anywhere;
+}
+
+.study-placeholder {
+  min-height: 5.5rem;
+}
+
+#scriptureContent {
+  min-height: 50vh;
+}
+
+.selected-day-verse,
+.verse-of-day-card {
+  min-height: 7rem;
+}
+
+.study-placeholder[data-pending="true"]::before,
+.selected-day-verse[data-pending="true"]::after,
+.verse-of-day-card[data-pending="true"]::after {
+  display: block;
+  width: min(90%, 31rem);
+  height: 3rem;
+  background: repeating-linear-gradient(to bottom, var(--line) 0 0.48rem, transparent 0.48rem 1.05rem);
+  content: "";
+}

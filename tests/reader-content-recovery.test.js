@@ -40,7 +40,12 @@ function harness({cached = true, error = fault("CONTENT_INVALID")} = {}) {
   const source = fs.readFileSync(require.resolve("../app/frontend/app.js"), "utf8").replace("    bootstrapRecordIsFresh,",
     "    __test: {state, cachedPrivatePayload, persistPrivatePayload, readingPayloadWithCache, revalidateOpenReading, loadReading, openReading, showHome, scheduleDraftSave, submitNewComment, retryOpenReadingSync, refreshComments, readFatalDiagnostic},\n    bootstrapRecordIsFresh,");
   vm.runInNewContext(source, context);
-  context.document = {visibilityState: "visible", getElementById: node, querySelectorAll() { return []; },
+  const updates = node("pwaUpdatePanel");
+  updates.hidden = true;
+  let updateChanged;
+  context.MutationObserver = class { constructor(callback) { updateChanged = callback; } observe() {} };
+  context.document = {visibilityState: "visible", body: new Node("body"),
+    getElementById: id => id === "updatePanel" ? null : node(id), querySelectorAll() { return []; },
     createElement: tag => new Node(tag), createTextNode: text => { const result = new Node("text"); result.textContent = text; return result; }};
   const api = context.DailyBibleReader, hooks = api.__test, state = hooks.state;
   state.store = {mode: "FABRICATED memory", async get(store, key) { return data.get(store + ":" + key); },
@@ -65,7 +70,11 @@ function harness({cached = true, error = fault("CONTENT_INVALID")} = {}) {
   if (cached) data.set("privateContent:" + entries[0].readingId, record);
   const draft = {draftKey: "comment:" + entries[0].readingId, body: "FABRICATED retained draft", readingId: entries[0].readingId};
   data.set("commentDrafts:" + draft.draftKey, draft);
-  return {api, hooks, state, node, nodes, data, local, payload, record, entries, fixture,
+  const status = key => context.document.body.children[0]?.children[1]?.children[1].children
+    .find(row => row.dataset.statusKey === key);
+  return {api, hooks, state, node, nodes, data, local, payload, record, entries, fixture, status,
+    statusHost: () => context.document.body.children[0],
+    showUpdate() { updates.hidden = false; updateChanged(); },
     timers, setResponse(value) { next = value; }};
 }
 
@@ -76,13 +85,45 @@ test("publication-time content failure keeps a matching prepared saved study and
   assert.equal(h.node("openSelectedReading").disabled, false);
   assert.equal(h.state.serverAccessConfirmed, true);
   assert.equal(h.state.lastFatal, null);
-  const warning = h.node("commentaryRefreshMessage").textContent;
+  const warning = h.status("commentary").children[0].textContent;
   assert.match(warning, /Saved commentary.*CONTENT_INVALID/);
-  assert.equal(h.node("retryCommentaryRefresh").hidden, false);
+  assert.equal(h.status("commentary").children[1].textContent, "Retry commentary");
   await h.hooks.refreshComments({background: true});
-  assert.equal(h.node("commentaryRefreshMessage").textContent, warning);
+  assert.equal(h.status("commentary").children[0].textContent, warning);
   assert.equal(h.node("commentBody").value, "FABRICATED retained draft");
   assert.equal(h.data.get("privateContent:" + h.entries[0].readingId).payload, h.payload);
+});
+
+test("refresh failures, comment checks and PWA updates change only the fixed status host", async () => {
+  const h = harness({error: fault("SERVER_UNAVAILABLE")});
+  await h.hooks.loadReading(h.entries[0].readingId);
+  await flush();
+  const reading = h.node("readingView");
+  const originalChildren = reading.children.slice();
+  const host = h.statusHost();
+  assert.equal(host.id, "readerStatus");
+  assert.equal(host.children[0]["aria-live"], "polite");
+  const rows = host.children[1].children[1].children;
+  assert.ok(rows.includes(h.status("commentary")));
+  h.state.adapter.listComments = async () => { throw fault("COMMENT_STORE_UNAVAILABLE"); };
+  await h.hooks.refreshComments();
+  assert.ok(rows.includes(h.status("discussion")));
+  h.showUpdate();
+  assert.ok(rows.includes(h.node("pwaUpdatePanel")));
+  assert.match(host.children[0].textContent, /Reader update available/);
+  h.state.adapter.listComments = async () => [];
+  h.setResponse(h.payload);
+  await h.hooks.retryOpenReadingSync();
+  await h.hooks.refreshComments();
+  assert.equal(h.status("discussion").hidden, true);
+  assert.equal(h.status("commentary").hidden, true);
+  assert.equal(h.node("pwaUpdatePanel").hidden, false);
+  assert.deepEqual(reading.children, originalChildren);
+  assert.equal(h.statusHost(), host);
+  const html = fs.readFileSync(require.resolve("../app/frontend/index.html"), "utf8");
+  assert.doesNotMatch(html, /id="(?:calendarStatus|scriptureState|draftStatus|contentReadinessAlert)"/);
+  const css = fs.readFileSync(require.resolve("../app/frontend/styles.css"), "utf8");
+  assert.match(css, /#readerStatus,\s*#appMain > \.update-panel\s*\{\s*position: fixed;/);
 });
 
 test("no usable cache clears the previous study, keeps home usable and draft intact, then restores only validated content", async () => {
@@ -99,8 +140,8 @@ test("no usable cache clears the previous study, keeps home usable and draft int
   assert.equal(h.node("openSelectedReading").disabled, false);
   assert.equal(h.node("refreshCalendar").disabled, false);
   assert.equal(h.state.lastFatal, null);
-  assert.match(h.node("commentaryRefreshMessage").textContent, /Study unavailable/);
-  assert.doesNotMatch(h.node("commentaryRefreshMessage").textContent, /Saved commentary/);
+  assert.match(h.status("commentary").textContent, /Study unavailable/);
+  assert.doesNotMatch(h.status("commentary").textContent, /Saved commentary/);
   assert.equal(h.node("commentBody").value, "FABRICATED retained draft");
   h.setResponse(h.payload); await h.hooks.retryOpenReadingSync(); await flush();
   assert.equal(h.node("submitComment").disabled, false);
@@ -116,7 +157,7 @@ test("wrong-reading, context, expiry, plan, placeholder and invalid review cache
     const h = harness(); mutate(h.record); await h.hooks.loadReading(h.entries[0].readingId); await flush();
     assert.equal(h.state.readingUnavailableId, h.entries[0].readingId);
     assert.equal(h.node("submitComment").disabled, true);
-    assert.match(h.node("commentaryRefreshMessage").textContent, /Study unavailable/);
+    assert.match(h.status("commentary").textContent, /Study unavailable/);
     assert.equal(h.state.privatePayloadByReadingId.has(h.entries[0].readingId), false);
   }
 });
@@ -127,7 +168,7 @@ test("fresh invalid payload cannot overwrite a valid saved study or mark refresh
   const result = await h.hooks.retryOpenReadingSync(); await flush();
   assert.equal(result.state, "retryable");
   assert.equal(h.data.get("privateContent:" + h.entries[0].readingId).payload, h.payload);
-  assert.match(h.node("commentaryRefreshMessage").textContent, /CONTENT_MISMATCH/);
+  assert.match(h.status("commentary").textContent, /CONTENT_MISMATCH/);
   assert.equal(h.node("submitComment").disabled, false);
 });
 
@@ -142,7 +183,7 @@ test("real denial stays denied, whereas omitted reading-service codes recover wi
     assert.equal(h.state.serverAccessConfirmed, true);
     assert.equal(h.state.lastFatal, null);
     assert.equal(h.node("submitComment").disabled, false);
-    assert.match(h.node("commentaryRefreshMessage").textContent, new RegExp(code));
+    assert.match(h.status("commentary").textContent, new RegExp(code));
   }
 });
 
@@ -217,7 +258,7 @@ test("malformed fresh render shapes return CONTENT_INVALID without replacing a v
     assert.equal(result.state, "retryable"); assert.equal(h.state.lastFatal, null);
     assert.equal(h.data.get("privateContent:" + h.entries[0].readingId).payload, h.payload);
     assert.equal(h.state.privatePayloadByReadingId.get(h.entries[0].readingId), h.payload);
-    assert.match(h.node("commentaryRefreshMessage").textContent, /CONTENT_INVALID/);
+    assert.match(h.status("commentary").textContent, /CONTENT_INVALID/);
     assert.match(h.node("overviewContent").textContent, /Fabricated/);
     assert.equal(h.node("submitComment").disabled, false);
   }

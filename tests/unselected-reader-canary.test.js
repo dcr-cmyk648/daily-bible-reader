@@ -36,8 +36,8 @@ test("unselected canary keeps production byte-identical and resolves integrity-c
   assert.deepEqual(registrations, [{url: "service-worker.js", scope: "./"}]);
   const html = read(base + "index.html").toString();
   assert.match(html, new RegExp(`src="../../assets/pwa-client\\.${record.id}\\.js"`));
-  assert.ok(html.indexOf('id="calendarWeeks"') < html.indexOf('id="contentReadinessAlert"'));
-  assert.ok(html.indexOf('id="contentReadinessAlert"') < html.indexOf('id="storageHeading"'));
+  assert.ok(html.indexOf('id="calendarWeeks"') < html.indexOf('id="storageHeading"'));
+  assert.doesNotMatch(html, /id="contentReadinessAlert"/);
 });
 
 test("canary worker activation cannot prune production caches or cache a private response", {skip: !pending}, async () => {

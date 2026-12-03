@@ -768,7 +768,6 @@
     panel.hidden = !(stale && updateUrl);
     if (stale && updateUrl) {
       element("updateLink").href = updateUrl;
-      setBanner("A newer application build is available. Use the update control before continuing sensitive work.", "info");
     }
   }
 
@@ -1154,15 +1153,96 @@
   }
 
   function setBanner(message, kind) {
+    setReaderStatus("reader", kind === "error" ? "" : message);
     const banner = element("stateBanner");
     if (!banner) return;
-    banner.hidden = !message;
-    banner.textContent = message || "";
+    banner.hidden = !message || kind !== "error";
+    banner.textContent = banner.hidden ? "" : message;
     banner.dataset.state = kind || "info";
   }
 
-  function setSyncStatus(message) {
-    if (element("syncStatus")) element("syncStatus").textContent = message;
+  let readerStatus;
+
+  function installReaderStatus() {
+    if (readerStatus || !root.document || !root.document.body) return;
+    const host = root.document.createElement("aside");
+    host.id = "readerStatus";
+    host.setAttribute("aria-label", "Reader status");
+    const live = root.document.createElement("div");
+    live.className = "visually-hidden";
+    live.setAttribute("aria-live", "polite");
+    live.setAttribute("aria-atomic", "true");
+    const details = root.document.createElement("details");
+    const summary = root.document.createElement("summary");
+    const heading = root.document.createElement("span");
+    const list = root.document.createElement("div");
+    list.className = "reader-status-messages";
+    summary.appendChild(heading);
+    details.append(summary, list);
+    host.append(live, details);
+    root.document.body.appendChild(host);
+    const entries = new Map();
+    const render = () => {
+      const active = [...entries.values()].filter((entry) => !entry.node.hidden);
+      const first = active.find((entry) => entry.urgent) || active[0];
+      const label = first ? first.title : "";
+      const announcement = [...new Set(active.map((entry) => entry.title))].join(". ");
+      details.hidden = !first;
+      if (!first) details.open = false;
+      if (heading.textContent !== label) heading.textContent = label;
+      if (live.textContent !== announcement) live.textContent = announcement;
+      host.dataset.state = active.some((entry) => entry.urgent) ? "critical" : "info";
+    };
+    readerStatus = {entries, list, render};
+    // Move the existing update controls together with their listeners. Older
+    // installed shells also toggle these panels using their hidden attribute.
+    for (const id of ["updatePanel", "pwaUpdatePanel"]) {
+      const panel = element(id);
+      if (!panel) continue;
+      list.appendChild(panel);
+      entries.set(id, {node: panel, title: "Reader update available"});
+      new root.MutationObserver(render).observe(panel, {attributes: true, attributeFilter: ["hidden"]});
+    }
+    render();
+  }
+
+  function setReaderStatus(key, message, {title = message, urgent = false, action, href, actionLabel} = {}) {
+    if (!message && !readerStatus) return;
+    installReaderStatus();
+    if (!readerStatus) return;
+    let entry = readerStatus.entries.get(key);
+    if (!entry && !message) return;
+    if (!entry) {
+      const node = root.document.createElement("section");
+      node.dataset.statusKey = key;
+      const copy = root.document.createElement("p");
+      node.appendChild(copy);
+      readerStatus.list.appendChild(node);
+      entry = {node, copy};
+      readerStatus.entries.set(key, entry);
+    }
+    entry.title = title;
+    entry.urgent = urgent;
+    entry.node.hidden = !message;
+    if (entry.copy.textContent !== message) entry.copy.textContent = message;
+    if (actionLabel && !entry.control) {
+      const control = root.document.createElement(href ? "a" : "button");
+      control.textContent = actionLabel;
+      if (href) {
+        control.target = "_blank";
+        control.rel = "noopener noreferrer";
+      } else {
+        control.type = "button";
+        control.addEventListener("click", action);
+      }
+      entry.node.appendChild(control);
+      entry.control = control;
+    }
+    if (entry.control) {
+      entry.control.hidden = !actionLabel;
+      if (href) entry.control.href = href;
+    }
+    readerStatus.render();
   }
 
   function replaceWithText(container, text, tagName) {
@@ -1980,25 +2060,30 @@
     const section = element("verseOfDaySection");
     const selection = state.verseOfTheDay;
     section.hidden = !selection;
-    element("verseOfDayText").hidden = true;
-    element("verseOfDayAttribution").hidden = true;
+    const quote = element("verseOfDayText");
+    const reference = element("verseOfDayReference");
+    const label = selection ? verseReferenceLabel(selection) : "";
+    if (reference.textContent !== label || quote.hidden) {
+      quote.hidden = true;
+      quote.textContent = "";
+      element("verseOfDayAttribution").hidden = true;
+      section.dataset.pending = String(Boolean(selection));
+    }
     if (!selection) return;
-    element("verseOfDayReference").textContent = verseReferenceLabel(selection);
+    reference.textContent = label;
     element("verseOfDayEsvLink").href = verseOfDayEsvUrl(selection);
-    const status = element("verseOfDayState");
-    status.hidden = false;
-    status.dataset.state = "info";
-    status.textContent = state.adapter && state.adapter.kind === "mock"
-      ? "Loading a fabricated mock verse for layout testing…"
-      : "Loading the selected verse from the live ESV reading…";
+    const remembered = state.currentEntry && rememberedVerseOfDay(state.currentEntry.readingId, selection);
+    if (remembered || verseTextFromScripture(state.currentScripture, selection)) {
+      renderVerseOfTheDay(state.currentScripture);
+    }
   }
 
   function renderVerseOfDayUnavailable(message) {
     if (!state.verseOfTheDay) return;
-    const status = element("verseOfDayState");
-    status.hidden = false;
-    status.dataset.state = "error";
-    status.textContent = message || "The selected ESV verse is unavailable. Retry Scripture when connected; no alternate translation will be substituted.";
+    setReaderStatus("selectedVerse", message || "The selected ESV verse is unavailable. Retry Scripture when connected.", {
+      title: "Selected verse unavailable", href: verseOfDayEsvUrl(state.verseOfTheDay), actionLabel: "Open verse on ESV.org"
+    });
+    element("verseOfDaySection").dataset.pending = "false";
     element("verseOfDayText").hidden = true;
     element("verseOfDayAttribution").hidden = true;
   }
@@ -2015,10 +2100,11 @@
     const quote = element("verseOfDayText");
     quote.textContent = verseText;
     quote.hidden = false;
+    setReaderStatus("selectedVerse", "");
+    element("verseOfDaySection").dataset.pending = "false";
     const status = element("verseOfDayState");
     if (scripture && scripture.isMock === true || remembered && remembered.isMock) {
       status.hidden = false;
-      status.dataset.state = "error";
       status.textContent = "FABRICATED DEVELOPMENT TEXT — not ESV and not a Bible translation.";
       element("verseOfDayAttribution").hidden = true;
     } else {
@@ -2032,7 +2118,7 @@
     const overview = element("overviewContent");
     const dailyIntroduction = commentary.dailyIntroduction || {markdown: commentary.overview, sourceIds: []};
     renderSafeMarkdown(dailyIntroduction.markdown || "Orientation unavailable.", overview);
-    overview.classList.remove("skeleton-text");
+    overview.dataset.pending = "false";
     renderSourceCitations(dailyIntroduction.sourceIds, sources || [], element("overviewSources"));
 
     const isBookIntroduction = state.currentEntry && state.currentEntry.kind === "book_intro";
@@ -2040,7 +2126,7 @@
     const bookIntroduction = element("bookIntroductionContent");
     if (isBookIntroduction) {
       renderSafeMarkdown(commentary.overview || (briefOverview && briefOverview.markdown) || "Book introduction unavailable.", bookIntroduction);
-      bookIntroduction.classList.remove("skeleton-text");
+      bookIntroduction.dataset.pending = "false";
       renderSourceCitations(briefOverview && briefOverview.sourceIds || [], sources || [], element("bookIntroductionSources"));
     } else {
       bookIntroduction.replaceChildren();
@@ -2076,6 +2162,8 @@
     const deepCitationIndex = citationTargetIndex(deepPageCitationIndex, "deepSourceDisclosure", "deep-source-note");
     renderCommentarySummary(commentarySummary);
     renderSafeMarkdown(practicalTakeaway.markdown, element("practicalTakeaway"));
+    element("commentarySummary").dataset.pending = "false";
+    element("practicalTakeaway").dataset.pending = "false";
     renderMainSourceNotes(mainCitationIndex);
 
     const badge = element("reviewBadge");
@@ -2196,20 +2284,13 @@
   }
 
   function renderScriptureUnavailable(message) {
-    const scriptureState = element("scriptureState");
-    scriptureState.hidden = false;
-    scriptureState.dataset.state = "error";
     const exactUrl = safeExternalUrl(element("openEsvLink").href);
-    if (exactUrl && exactUrl.startsWith("https://www.esv.org/")) {
-      scriptureState.href = exactUrl;
-      scriptureState.target = "_blank";
-      scriptureState.rel = "noopener noreferrer";
-    } else {
-      scriptureState.removeAttribute("href");
-      scriptureState.removeAttribute("target");
-    }
-    scriptureState.textContent = message || "ESV Scripture is unavailable. Open the exact passage on ESV.org.";
-    element("scriptureContent").replaceChildren();
+    setReaderStatus("scripture", message || "ESV Scripture is unavailable. Open the exact passage on ESV.org.", {
+      title: "Scripture unavailable", urgent: true, href: exactUrl, actionLabel: exactUrl ? "Open on ESV.org" : ""
+    });
+    const content = element("scriptureContent");
+    content.dataset.pending = "false";
+    content.replaceChildren();
     state.currentScripture = null;
     notifyHighlightEnhancer();
     const remembered = state.currentEntry && rememberedVerseOfDay(state.currentEntry.readingId, state.verseOfTheDay);
@@ -2269,14 +2350,11 @@
     return state.adapter.submitHighlightEvent(payload);
   }
 
-  function renderScripture(scripture, sourceLabel) {
+  function renderScripture(scripture) {
     const content = element("scriptureContent");
-    const scriptureState = element("scriptureState");
     content.replaceChildren();
-    scriptureState.removeAttribute("href");
-    scriptureState.removeAttribute("target");
-    scriptureState.hidden = false;
-    scriptureState.dataset.state = "info";
+    content.dataset.pending = "false";
+    setReaderStatus("scripture", "");
     state.currentScripture = scripture;
     // Keep an explicit library segment active even when the complete daily
     // occurrence is small enough that ordinary reading does not need tabs.
@@ -2288,7 +2366,6 @@
     if (scripture && scripture.isMock === true && scripture.translation === "MOCK") {
       element("translationLabel").textContent = "MOCK — not ESV";
       element("scriptureHeading").textContent = scripture.canonical;
-      scriptureState.textContent = scripture.notice;
       const notice = root.document.createElement("div");
       notice.className = "mock-notice";
       notice.textContent = scripture.notice;
@@ -2331,10 +2408,6 @@
     element("scriptureHeading").textContent = scripture.partitioned === true
       ? titleForEntry(state.currentEntry)
       : scripture.canonical || titleForEntry(state.currentEntry);
-    scriptureState.hidden = sourceLabel !== "cache";
-    scriptureState.textContent = sourceLabel === "cache"
-      ? "Saved ESV text is shown from this device; the app will refresh it when connected."
-      : "";
     passages.forEach((passage) => {
       const section = root.document.createElement("section");
       section.className = "scripture-passage";
@@ -2942,7 +3015,6 @@
         state.readingUnavailableId = null;
         setReadingDiscussionAvailable(true);
         notifyHighlightCommentaryUpdate();
-        setSyncStatus("Study updated to the newest version");
         if (wasUnavailable) {
           if (state.currentEntry.kind === "chapter") loadScripture(state.currentEntry).catch(() => {});
           refreshComments({background: true, readingId}).catch(() => {});
@@ -3091,6 +3163,9 @@
     const cached = await cachedPrivatePayload(readingId);
     if (!readingViewIsCurrent(context)) throw appError("The reading selection changed.", "CONTENT_INVALID");
     if (cached) return {payload: cached, source: "cache"};
+    for (const id of ["overviewContent", "commentarySummary", "bookIntroductionContent"]) {
+      element(id).dataset.pending = "true";
+    }
     const access = await recoverServerAccess();
     if (!readingViewIsCurrent(context)) throw appError("The reading selection changed.", "CONTENT_INVALID");
     if (access === null) throw appError("Secure reader access was denied.", "AUTH_REQUIRED");
@@ -3243,33 +3318,16 @@
   }
 
   function renderCommentaryRefreshStatus(snapshot) {
-    if (!root.document) return;
-    let container = element("commentaryRefreshStatus");
-    if (!container && snapshot.readingId) {
-      const rationale = element("readingRationale");
-      if (!rationale) return;
-      // Create this in code so the current reader also works in retained PWA HTML.
-      container = root.document.createElement("div");
-      container.id = "commentaryRefreshStatus";
-      container.className = "commentary-refresh-status";
-      const message = root.document.createElement("span");
-      message.id = "commentaryRefreshMessage";
-      message.setAttribute("role", "status");
-      message.setAttribute("aria-live", "polite");
-      const retry = root.document.createElement("button");
-      retry.id = "retryCommentaryRefresh";
-      retry.type = "button";
-      retry.textContent = "Retry commentary";
-      retry.addEventListener("click", () => retryOpenReadingSync().catch(() => {}));
-      container.append(message, retry);
-      rationale.insertAdjacentElement("afterend", container);
+    if (!snapshot.readingId || !snapshot.contentUnavailable && !["retrying", "failed"].includes(snapshot.phase)) {
+      setReaderStatus("commentary", "");
+      return;
     }
-    if (!container) return;
-    container.hidden = !snapshot.readingId;
-    container.dataset.state = snapshot.phase;
     const presentation = commentaryRefreshPresentation(snapshot);
-    element("commentaryRefreshMessage").textContent = presentation.text;
-    element("retryCommentaryRefresh").hidden = !presentation.retryVisible;
+    setReaderStatus("commentary", presentation.text, {
+      title: snapshot.contentUnavailable ? "Study unavailable" : "Couldn’t refresh commentary",
+      urgent: snapshot.contentUnavailable,
+      action: () => retryOpenReadingSync().catch(() => {}), actionLabel: "Retry commentary"
+    });
   }
 
   async function revalidateOpenReading(entry) {
@@ -3376,28 +3434,24 @@
     const context = captureReadingView(entry.readingId);
     const token = ++state.scriptureRequestToken;
     const passageIndex = normalizedScripturePassageIndex(entry, options && options.passageIndex);
+    const displayed = state.activeScripturePassageIndex === passageIndex ? state.currentScripture : null;
     state.activeScripturePassageIndex = passageIndex;
-    state.currentScripture = null;
-    notifyHighlightEnhancer();
     setScriptureEsvLink(entry, passageIndex);
     renderScripturePassageControls(entry, passageIndex);
-    const scriptureState = element("scriptureState");
-    scriptureState.hidden = false;
-    scriptureState.removeAttribute("href");
-    scriptureState.removeAttribute("target");
-    scriptureState.dataset.state = "info";
-    scriptureState.textContent = state.adapter.kind === "mock"
-      ? "Loading fabricated development text…"
-      : "Retrieving official ESV text through the authenticated server…";
-    element("scriptureContent").replaceChildren();
+    if (!displayed) {
+      state.currentScripture = null;
+      notifyHighlightEnhancer();
+      element("scriptureContent").replaceChildren();
+    }
     prepareVerseOfTheDay();
     const cached = state.policy.offlinePersistenceAllowed
       ? await cachedScripture(entry, passageIndex)
       : null;
     if (token !== state.scriptureRequestToken || !readingViewIsCurrent(context)) return;
-    if (cached) renderScripture(cached, "cache");
+    if (cached && !displayed) renderScripture(cached);
+    if (!cached && !displayed) element("scriptureContent").dataset.pending = "true";
     if (!serverCallsAllowed()) {
-      if (!cached) {
+      if (!cached && !displayed) {
         renderScriptureUnavailable("This ESV passage is not saved on this device. Connect to stream it or open the exact passage on ESV.org.");
       }
       return;
@@ -3407,21 +3461,18 @@
       const scripture = result.scripture;
       if (token !== state.scriptureRequestToken || !readingViewIsCurrent(context)) return;
       if (scripture && scripture.available === false) throw appError("Scripture provider is unavailable.", scripture.code || "ESV_UNAVAILABLE");
-      renderScripture(scripture, result.source);
+      renderScripture(scripture);
     } catch (error) {
       if (token !== state.scriptureRequestToken || !readingViewIsCurrent(context)) return;
-      const fallback = cached || (state.policy.offlinePersistenceAllowed
+      const fallback = cached || displayed || (state.policy.offlinePersistenceAllowed
         ? await cachedScripture(entry, passageIndex)
         : null);
       if (token !== state.scriptureRequestToken || !readingViewIsCurrent(context)) return;
       if (fallback) {
-        renderScripture(fallback, "cache");
-        const fallbackState = element("scriptureState");
-        fallbackState.dataset.state = "warning";
-        fallbackState.href = element("openEsvLink").href;
-        fallbackState.target = "_blank";
-        fallbackState.rel = "noopener noreferrer";
-        fallbackState.textContent = "Saved ESV text is shown; the live refresh did not complete. Open this exact passage on ESV.org.";
+        if (state.currentScripture !== fallback) renderScripture(fallback);
+        setReaderStatus("scripture", "Saved Scripture is shown. The live refresh did not complete.", {
+          title: "Couldn’t refresh Scripture"
+        });
       } else if (error && error.code === "PROVIDER_DISPLAY_LIMIT") {
         renderScriptureUnavailable("This passage cannot be shown within the current ESV display limits. Open the exact passage on ESV.org.");
       } else {
@@ -3546,7 +3597,7 @@
     const resourceKey = element("libraryOpenButton").dataset.resourceKey;
     const resource = catalogResourceByKey(state.libraryCatalog, resourceKey);
     if (!resource || !resource.prepared || !hasPreparedReading({readingId: resource.readingId})) {
-      setSyncStatus("That study is not prepared yet");
+      setReaderStatus("reader", "That study is not prepared yet");
       return;
     }
     await openReading(resource.readingId, {libraryMode: true, libraryResource: resource});
@@ -3580,6 +3631,7 @@
     const panel = element("selectedDayVerse");
     if (!selection || !entry) {
       panel.hidden = true;
+      setReaderStatus("calendarVerse", "");
       return;
     }
     panel.hidden = false;
@@ -3597,15 +3649,19 @@
       quote.hidden = false;
       element("selectedDayVerseStatus").textContent = isMock
         ? "FABRICATED DEVELOPMENT TEXT — not ESV and not a Bible translation."
-        : "ESV · prefetched in memory for this session.";
+        : "";
+      setReaderStatus("calendarVerse", "");
       notice.hidden = isMock;
     } else {
       quote.textContent = "";
       quote.hidden = true;
       notice.hidden = true;
-      element("selectedDayVerseStatus").textContent = pendingMessage ||
-        "Open this reading to stream the exact ESV wording; no alternate translation will be substituted.";
+      element("selectedDayVerseStatus").textContent = "";
+      if (pendingMessage && state.view === "home") {
+        setReaderStatus("calendarVerse", pendingMessage, {title: "Calendar verse unavailable"});
+      }
     }
+    panel.dataset.pending = "false";
   }
 
   async function loadSelectedDayVerse(day, token) {
@@ -3613,6 +3669,7 @@
       await cachedPrivatePayload(day.entry.readingId);
     if (token !== state.selectedVerseRequestToken || state.selectedCalendarDate !== day.date) return;
     if (!payload && serverCallsAllowed()) {
+      element("selectedDayVerse").dataset.pending = "true";
       try {
         let pending = state.privatePayloadRequestByReadingId.get(day.entry.readingId);
         if (!pending) {
@@ -3655,10 +3712,9 @@
       }
       const isPriorityReading = priorityReadingEntries(state.plan, state.schedule, HOT_READING_COUNT)
         .some((entry) => entry.readingId === day.entry.readingId);
-      showSelectedDayVerse(selection, day.entry, null, isPriorityReading
-        ? "Warming the live ESV verse for today and tomorrow…"
-        : "Open this reading to stream the exact ESV wording; no alternate translation will be substituted.");
+      showSelectedDayVerse(selection, day.entry, null);
       if (!isPriorityReading || !serverCallsAllowed()) return;
+      if (element("selectedDayVerseText").hidden) element("selectedDayVerse").dataset.pending = "true";
       try {
         const result = await getScriptureForReading(day.entry, {
           passageIndex: selectionIndex,
@@ -3679,10 +3735,10 @@
       const panel = element("selectedDayVerse");
       panel.hidden = false;
       element("selectedDayVerseLink").removeAttribute("href");
-      element("selectedDayVerseLink").textContent = "Selection unavailable";
+      element("selectedDayVerseLink").textContent = "";
       element("selectedDayVerseText").hidden = true;
       element("selectedDayVerseNoticeDisclosure").hidden = true;
-      element("selectedDayVerseStatus").textContent = "The verse selection will appear when this reading's study notes are available.";
+      panel.dataset.pending = "false";
     }
   }
 
@@ -3694,20 +3750,20 @@
       return;
     }
     if (!hasPreparedReading(day.entry)) {
-      panel.hidden = false;
-      element("selectedDayVerseLink").removeAttribute("href");
-      element("selectedDayVerseLink").textContent = "Selection pending";
-      element("selectedDayVerseText").hidden = true;
-      element("selectedDayVerseNoticeDisclosure").hidden = true;
-      element("selectedDayVerseStatus").textContent = "The verse selection will appear when this scheduled study has been prepared.";
+      panel.hidden = true;
       return;
     }
-    panel.hidden = false;
-    element("selectedDayVerseLink").removeAttribute("href");
-    element("selectedDayVerseLink").textContent = "Loading selection…";
-    element("selectedDayVerseText").hidden = true;
-    element("selectedDayVerseNoticeDisclosure").hidden = true;
-    element("selectedDayVerseStatus").textContent = "Checking the private study metadata saved on this device.";
+    if (panel.dataset.readingId !== day.entry.readingId || panel.hidden) {
+      panel.dataset.readingId = day.entry.readingId;
+      panel.hidden = false;
+      panel.dataset.pending = "false";
+      element("selectedDayVerseLink").removeAttribute("href");
+      element("selectedDayVerseLink").textContent = "";
+      element("selectedDayVerseText").hidden = true;
+      element("selectedDayVerseNoticeDisclosure").hidden = true;
+      element("selectedDayVerseStatus").textContent = "";
+      setReaderStatus("calendarVerse", "");
+    }
     loadSelectedDayVerse(day, token).catch(() => {});
   }
 
@@ -3778,14 +3834,10 @@
   }
 
   function renderContentReadiness(readiness) {
-    const alert = element("contentReadinessAlert");
     const notice = preparationNotice(readiness, state.bootstrap && state.bootstrap.preparationStatus, contentDiagnosticsArePrivateToOwner());
-    alert.hidden = !notice;
-    if (!notice) return;
-    alert.dataset.state = notice.state;
-    alert.setAttribute("role", ["critical", "approval"].includes(notice.state) ? "alert" : "status");
-    element("contentReadinessTitle").textContent = notice.title;
-    element("contentReadinessMessage").textContent = notice.message;
+    setReaderStatus("preparation", notice ? notice.message : "", notice ? {
+      title: notice.title, urgent: ["critical", "approval"].includes(notice.state)
+    } : {});
   }
 
   function renderSelectedDay(day) {
@@ -3959,9 +4011,6 @@
     state.completionByReadingId = local.completionByReadingId;
     state.completedReadingIds = deriveCurrentReaderCompletion();
     renderCalendar();
-    element("calendarStatus").textContent = Array.from(state.completionByReadingId.values()).some((authors) => authors.size)
-      ? "Showing both readers’ saved progress while the shared discussion updates."
-      : "Calendar is ready; checking the shared discussion for completed days.";
   }
 
   async function syncCalendarCompletion() {
@@ -3970,20 +4019,17 @@
     if (access === null) return;
     if (!access) {
       await hydrateCalendarCompletion();
-      element("calendarStatus").textContent = "Saved progress is ready · confirming shared comments in the background.";
-      setSyncStatus("Saved data ready · confirming access");
       return;
     }
     if (state.calendarSyncPromise) return state.calendarSyncPromise;
     const run = async () => {
       const button = element("refreshCalendar");
       button.disabled = true;
-      element("calendarStatus").textContent = "Checking the shared comments for completed days…";
       const readingIds = Array.from(new Set(
         state.calendarWindow.days.filter((day) => day.entry).map((day) => day.entry.readingId)
       ));
       if (!readingIds.length) {
-        element("calendarStatus").textContent = "No readings are scheduled in this month.";
+        setReaderStatus("calendar", "");
         button.disabled = false;
         return;
       }
@@ -4021,8 +4067,7 @@
         await persistCalendarCompletion(readingIds, completionByReadingId);
         renderCalendar();
         markStartupMilestone("freshDataSynchronized");
-        element("calendarStatus").textContent = "Dustin and Shane’s progress is synchronized from shared comments.";
-        setSyncStatus("Calendar synchronized");
+        setReaderStatus("calendar", "");
       } catch (error) {
         if (explicitAccessFailure(error)) {
           state.serverAccessConfirmed = false;
@@ -4030,9 +4075,7 @@
           return;
         }
         await hydrateCalendarCompletion();
-        const status = retainedCalendarFailureStatus(error);
-        element("calendarStatus").textContent = status;
-        setSyncStatus(status);
+        setReaderStatus("calendar", retainedCalendarFailureStatus(error), {title: "Couldn’t sync calendar progress"});
       } finally {
         button.disabled = false;
       }
@@ -4147,6 +4190,7 @@
 
   async function openReading(readingId, options) {
     state.view = "reading";
+    setReaderStatus("calendarVerse", "");
     element("homeView").hidden = true;
     element("readingView").hidden = false;
     element("skipLink").href = "#overviewHeading";
@@ -4174,7 +4218,8 @@
     root.clearTimeout(draftSaveTimer);
     element("commentBody").value = "";
     element("commentList").replaceChildren();
-    clearReadingStudyDisplay("Loading this reading’s study…");
+    clearReadingStudyDisplay();
+    setReaderStatus("discussion", "");
     setReadingDiscussionAvailable(false);
     notifyHighlightEnhancer();
     element("readingDate").textContent = formatReadingDate(schedule.readingDate);
@@ -4222,16 +4267,8 @@
     if (schedule.locked) {
       state.verseOfTheDay = null;
       prepareVerseOfTheDay();
-      replaceWithText(element("overviewContent"), "This reading will become available according to the shared calendar.");
-      element("overviewSources").replaceChildren();
-      replaceWithText(element("commentarySummary"), "The commentary summary will become available with the reading.");
-      replaceWithText(element("practicalTakeaway"), "The practical takeaway will become available with the reading.");
-      element("mainSourceNotes").replaceChildren();
-      element("mainSourceDisclosure").hidden = true;
-      replaceWithText(element("comprehensiveSynthesis"), "The comprehensive synthesis will become available with the reading.");
       return;
     }
-    setSyncStatus("Loading reading…");
     const entry = schedule.selectedEntry;
     if (libraryMode && !hasPreparedReading(entry)) {
       throw appError("That library study is not prepared.", "CONTENT_MISMATCH");
@@ -4239,15 +4276,7 @@
     if (!hasPreparedReading(entry)) {
       state.verseOfTheDay = null;
       prepareVerseOfTheDay();
-      setBanner("This scheduled reading has not yet been prepared. Its private study will become available once the seven-day preparation lane publishes it.", "info");
-      replaceWithText(element("overviewContent"), "This scheduled study is still being prepared.");
-      element("overviewSources").replaceChildren();
-      replaceWithText(element("commentarySummary"), "The commentary summary will become available with the prepared study.");
-      replaceWithText(element("practicalTakeaway"), "The practical takeaway will become available with the prepared study.");
-      element("mainSourceNotes").replaceChildren();
-      element("mainSourceDisclosure").hidden = true;
-      replaceWithText(element("comprehensiveSynthesis"), "The comprehensive synthesis will become available with the prepared study.");
-      setSyncStatus("Study preparation pending");
+      setBanner("This scheduled study is still being prepared.", "info");
       return;
     }
     let result;
@@ -4281,12 +4310,7 @@
     }
     await readingStep("cache-inspector", () => updateCacheInspector());
     if (!readingViewIsCurrent(context)) return;
-    if (result.source === "cache") {
-      setSyncStatus("Saved reading shown · checking for updates");
-      retryOpenReadingSync().catch(() => {});
-    } else {
-      setSyncStatus("Ready");
-    }
+    if (result.source === "cache") retryOpenReadingSync().catch(() => {});
     refreshComments({background: true, readingId: entry.readingId}).catch(() => {});
   }
 
@@ -4332,22 +4356,25 @@
 
   function renderReadingUnavailable(entry, error) {
     state.readingUnavailableId = entry.readingId;
-    clearReadingStudyDisplay("Study content is unavailable for this reading. Retry commentary to check again.");
+    clearReadingStudyDisplay();
     element("reviewBadge").textContent = "Study unavailable";
     setReadingDiscussionAvailable(false);
     commentaryRefresh.unavailable(entry.readingId, safeFatalErrorCode(error));
-    setSyncStatus("Study unavailable · other saved readings remain available");
   }
 
-  function clearReadingStudyDisplay(message) {
+  function clearReadingStudyDisplay() {
     state.scriptureRequestToken += 1;
     state.activeScripturePassageIndex = null;
     state.currentVerseCommentary = null;
     state.currentHenrySourceLink = null;
     state.verseOfTheDay = null;
-    for (const id of ["overviewContent", "commentarySummary", "practicalTakeaway", "comprehensiveSynthesis", "bookIntroductionContent"]) {
+    for (const id of ["overviewContent", "commentarySummary", "practicalTakeaway", "comprehensiveSynthesis",
+      "bookIntroductionContent", "scriptureContent", "verseOfDayText"]) {
       const node = element(id);
-      if (node) replaceWithText(node, message);
+      if (node) {
+        node.replaceChildren();
+        node.dataset.pending = "false";
+      }
     }
     for (const id of ["overviewSources", "mainSourceNotes", "deepSourceNotes", "bookIntroductionSources", "coverageDetails",
       "bookCommentaryBlurb", "bookCommentaryReference", "bookCommentaryScope", "verseCommentaryBlurb", "verseCommentarySourceAtoms"]) {
@@ -4363,7 +4390,10 @@
     element("scripturePassageTabs").replaceChildren();
     element("scripturePassageControls").hidden = true;
     element("openEsvLink").removeAttribute("href");
-    renderScriptureUnavailable(message);
+    setReaderStatus("scripture", "");
+    setReaderStatus("selectedVerse", "");
+    state.currentScripture = null;
+    notifyHighlightEnhancer();
   }
 
   function retryOpenReadingSync() {
@@ -4371,14 +4401,8 @@
       ? state.currentEntry
       : null;
     if (!entry) return Promise.resolve({state: "not_open"});
-    const context = captureReadingView(entry.readingId);
     commentaryRefresh.select(entry.readingId);
-    return commentaryRefresh.request().then((refresh) => {
-      if (!readingViewIsCurrent(context) || refresh.state === "denied") return refresh;
-      if (refresh.state === "refreshed") setSyncStatus("Reading synchronized");
-      else if (refresh.state === "retryable") setSyncStatus("Saved reading shown · secure sync retry available");
-      return refresh;
-    });
+    return commentaryRefresh.request();
   }
 
   async function warmPriorityWindow() {
@@ -4583,7 +4607,6 @@
     if (record && typeof record.body !== "string") await state.store.delete("commentDrafts", draftKey);
     if (!readingViewIsCurrent(context)) return;
     element("commentBody").value = body;
-    element("draftStatus").textContent = body ? "Draft restored from this browser." : "Drafts and pending writes use IndexedDB.";
   }
 
   function normalizedDraftBody(record) {
@@ -4600,10 +4623,8 @@
       const draftKey = `comment:${context.readingId}`;
       if (body) {
         await context.store.put("commentDrafts", {draftKey, readingId: context.readingId, body, updatedAt: new Date().toISOString()});
-        if (readingViewIsCurrent(context)) element("draftStatus").textContent = "Draft saved on this device.";
       } else {
         await context.store.delete("commentDrafts", draftKey);
-        if (readingViewIsCurrent(context)) element("draftStatus").textContent = "Drafts and pending writes use IndexedDB.";
       }
       await updateCacheInspector();
     }, 250);
@@ -4651,7 +4672,7 @@
   }
 
   function cancelCommentAction() {
-    refreshComments().catch(() => setSyncStatus("Could not restore the discussion view"));
+    refreshComments().catch(() => setReaderStatus("discussion", "Could not restore the discussion view"));
   }
 
   function beginInlineEdit(comment, card, body, actions) {
@@ -4669,7 +4690,7 @@
     save.addEventListener("click", async () => {
       const revised = editor.value.trim();
       if (!revised) {
-        setSyncStatus("A comment cannot be empty");
+        setReaderStatus("discussion", "A comment cannot be empty");
         editor.focus();
         return;
       }
@@ -4709,11 +4730,6 @@
     const list = element("commentList");
     list.replaceChildren();
     const pending = compactOutbox(pendingItems || []);
-    const combinedCount = state.comments.length + pending.length;
-    if (!combinedCount) {
-      replaceWithText(list, "No comments yet for this reading.");
-      return;
-    }
     state.comments.forEach((comment) => list.appendChild(commentCard(comment, false)));
     pending.forEach((comment) => list.appendChild(commentCard(comment, true)));
   }
@@ -4773,16 +4789,13 @@
     if (!readingId) return;
     const context = captureReadingView(readingId);
     const token = ++state.commentSyncToken;
-    const background = Boolean(options && options.background);
     const access = await recoverServerAccess();
     if (!readingViewIsCurrent(context)) return;
     if (access === null) return;
     if (!access) {
       await loadCachedDiscussion(readingId, context);
-      if (!background && readingViewIsCurrent(context)) setSyncStatus("Saved discussion ready · writes will sync after access is confirmed");
       return;
     }
-    if (!background) setSyncStatus("Syncing discussion…");
     try {
       const comments = await state.adapter.listComments(readingId);
       if (!readerSessionIsCurrent(context)) return;
@@ -4793,7 +4806,7 @@
       if (readingViewIsCurrent(context) && token === state.commentSyncToken) {
         state.comments = comments;
         await renderComments(outbox);
-        if (readingViewIsCurrent(context)) setSyncStatus(outbox.length ? `${outbox.length} comment update${outbox.length === 1 ? "" : "s"} pending` : "Discussion synchronized");
+        if (readingViewIsCurrent(context)) setReaderStatus("discussion", "");
       }
     } catch {
       if (!readerSessionIsCurrent(context)) return;
@@ -4805,7 +4818,9 @@
       if (readingViewIsCurrent(context) && token === state.commentSyncToken) {
         state.comments = snapshots;
         await renderComments(outbox);
-        if (readingViewIsCurrent(context)) setSyncStatus("Offline · showing cached discussion");
+        if (readingViewIsCurrent(context)) setReaderStatus("discussion", "Couldn’t sync discussion. Showing saved comments.", {
+          action: () => syncSharedActivity().catch(() => {}), actionLabel: "Retry discussion sync"
+        });
       }
     }
   }
@@ -4884,18 +4899,17 @@
     if (access === null) return;
     if (!access) {
       const queued = compactOutbox(await state.store.getAll("commentOutbox"));
-      setSyncStatus(queued.length
+      setReaderStatus("outbox", queued.length
         ? `${queued.length} comment update${queued.length === 1 ? "" : "s"} saved locally · awaiting secure access`
-        : "Saved data ready · confirming access");
+        : "");
       return;
     }
     const queued = compactOutbox(await state.store.getAll("commentOutbox"));
     if (!queued.length) {
-      setSyncStatus("No pending comments");
+      setReaderStatus("outbox", "");
       await refreshComments();
       return;
     }
-    setSyncStatus(`Syncing ${queued.length} pending…`);
     for (const item of queued) {
       try {
         const result = await state.adapter.submitCommentEvent(item);
@@ -4908,29 +4922,30 @@
           return;
         }
         await state.store.put("commentOutbox", {...item, status: "error", errorCode: error.code || "SYNC_FAILED"});
-        setSyncStatus(retainedOutboxFailureStatus(error));
+        setReaderStatus("outbox", retainedOutboxFailureStatus(error), {
+          action: () => syncSharedActivity().catch(() => {}), actionLabel: "Retry pending comments"
+        });
         break;
       }
     }
     await refreshComments();
     await updateCacheInspector();
     const remaining = await state.store.getAll("commentOutbox");
-    if (!remaining.length) setSyncStatus("Discussion synchronized");
+    if (!remaining.length) setReaderStatus("outbox", "");
   }
 
   async function syncSharedActivity() {
     const access = await recoverServerAccess({force: true});
     if (access === null) return;
     if (!access) {
-      setSyncStatus("Saved reading shown · secure sync retry available");
+      setReaderStatus("connection", "Couldn’t confirm secure access. Saved readings remain available.", {
+        action: () => syncSharedActivity().catch(() => {}), actionLabel: "Retry secure sync"
+      });
       return;
     }
     const refresh = await retryOpenReadingSync();
     if (refresh.state === "denied") return;
     await flushOutbox();
-    if (refresh.state === "refreshed" && state.view === "reading") {
-      setSyncStatus("Reading and discussion synchronized");
-    }
   }
 
   async function updateCacheInspector() {
@@ -4996,7 +5011,7 @@
       button.dataset.confirmClear = "true";
       button.textContent = "Confirm clear downloaded data";
       button.setAttribute("aria-label", "Confirm clearing all downloaded data from this browser");
-      setSyncStatus("Press the clear button again to remove local data");
+      setReaderStatus("device", "Press the clear button again to remove local data");
       root.setTimeout(() => {
         if (button.dataset.confirmClear === "true") {
           delete button.dataset.confirmClear;
@@ -5029,7 +5044,7 @@
     renderCalendar();
     delete element("offlinePackStatus").dataset.state;
     element("offlinePackStatus").textContent = "Downloaded reading data cleared. Reader access remains remembered; reconnect to prepare the offline window again.";
-    setSyncStatus("Downloaded data cleared");
+    setReaderStatus("device", "");
     if (state.currentEntry && state.currentEntry.kind === "chapter") await loadScripture(state.currentEntry);
     if (state.view === "home") resumeOnlineWork();
   }
@@ -5040,7 +5055,7 @@
       button.dataset.confirmForget = "true";
       button.textContent = "Confirm forget reader code";
       button.setAttribute("aria-label", "Confirm forgetting reader access for this browser");
-      setSyncStatus("Press the forget button again to require the reader code next time");
+      setReaderStatus("device", "Press the forget button again to require the reader code next time");
       root.setTimeout(() => {
         if (button.dataset.confirmForget === "true") {
           delete button.dataset.confirmForget;
@@ -5056,7 +5071,7 @@
       await clearPrivateDataAfterAccessFailure();
       showReaderCodeGate(appError("Reader access was forgotten. Enter your code to enroll this account again.", "READER_CODE_REQUIRED"));
     } catch {
-      setSyncStatus("Reader access could not be forgotten; reconnect and retry");
+      setReaderStatus("device", "Reader access could not be forgotten. Reconnect and retry.");
     } finally {
       delete button.dataset.confirmForget;
       button.textContent = "Forget reader code";
@@ -5075,7 +5090,7 @@
     }
     if (!serverCallsAllowed()) return;
     warmPriorityWindow().catch(() => {});
-    flushOutbox().catch(() => setSyncStatus("Sync retry failed"));
+    flushOutbox().catch(() => setReaderStatus("outbox", "Pending comment sync failed"));
     notifyHighlightEnhancer();
     if (state.view === "home") syncCalendarCompletion().catch(() => {});
     else retryOpenReadingSync().catch(() => {});
@@ -5133,22 +5148,26 @@
     element("retryScripture").addEventListener("click", () => state.currentEntry && loadScripture(state.currentEntry, {
       passageIndex: state.activeScripturePassageIndex
     }));
-    element("refreshComments").addEventListener("click", () => syncSharedActivity().catch(() => setSyncStatus("Sync retry failed")));
+    element("refreshComments").addEventListener("click", () => syncSharedActivity().catch(() => setReaderStatus("discussion", "Discussion sync failed")));
     element("commentForm").addEventListener("submit", submitNewComment);
     const commentBody = element("commentBody");
     commentBody.addEventListener("input", scheduleDraftSave);
     commentBody.addEventListener("pointerup", focusCommentComposer);
     commentBody.addEventListener("click", focusCommentComposer);
-    element("syncOutbox").addEventListener("click", () => syncSharedActivity().catch(() => setSyncStatus("Sync retry failed")));
+    element("syncOutbox").addEventListener("click", () => syncSharedActivity().catch(() => setReaderStatus("outbox", "Pending comment sync failed")));
     element("clearDownloadedData").addEventListener("click", clearDownloadedData);
     element("forgetReaderAccess").addEventListener("click", forgetReaderAccess);
-    root.addEventListener("online", resumeApplication);
+    root.addEventListener("online", () => {
+      setReaderStatus("offline", "");
+      resumeApplication();
+    });
     root.addEventListener("pageshow", resumeApplication);
     root.document.addEventListener("visibilitychange", () => {
       if (root.document.visibilityState === "visible") resumeApplication();
       else commentaryRefresh.pause();
     });
-    root.addEventListener("offline", () => setSyncStatus("Offline · drafts remain local"));
+    root.addEventListener("offline", () => setReaderStatus("offline", "Offline · drafts stay on this device"));
+    if (root.navigator && root.navigator.onLine === false) setReaderStatus("offline", "Offline · drafts stay on this device");
   }
 
   function showReaderCodeGate(error) {
@@ -5165,7 +5184,11 @@
     state.readerCodeSubmitting = false;
     updateReaderCodeSubmitState();
     element("readerCodeInput").focus();
-    setSyncStatus("Locked");
+    if (readerStatus) {
+      for (const [key, entry] of readerStatus.entries) {
+        if (entry.copy) setReaderStatus(key, "");
+      }
+    }
   }
 
   function hideReaderCodeGate() {
@@ -5307,9 +5330,9 @@
         handleFatalError(error);
         return null;
       }
-      setSyncStatus(contentServiceFailure(error)
-        ? "Study service update is incomplete · saved data retained"
-        : "Saved data ready · background refresh will retry later");
+      setReaderStatus("connection", "Couldn’t refresh the study service. Saved data is still available.", {
+        action: () => syncSharedActivity().catch(() => {}), actionLabel: "Retry secure sync"
+      });
       return false;
     }
   }
@@ -5319,7 +5342,6 @@
     const expectedAuthorId = options && options.expectedAuthorId;
     const hadCachedShell = Boolean(options && options.hadCachedShell);
     const run = async () => {
-      setSyncStatus(hadCachedShell ? "Saved data ready · confirming access" : "Authorizing…");
       try {
         if (hadCachedShell) {
           const confirmation = await state.adapter.confirmReaderAccess();
@@ -5342,7 +5364,7 @@
           element("authStatus").textContent = `Reading as ${state.session.displayName}`;
           await rememberConfirmedDevice();
           setBanner("");
-          setSyncStatus("Ready");
+          setReaderStatus("connection", "");
           startConfirmedBackgroundWork();
           return true;
         }
@@ -5356,7 +5378,7 @@
         await rememberConfirmedDevice();
         await persistBootstrap(bootstrap);
         setBanner("");
-        setSyncStatus("Ready");
+        setReaderStatus("connection", "");
         startConfirmedBackgroundWork();
         return true;
       } catch (error) {
@@ -5369,8 +5391,9 @@
         element("authStatus").textContent = state.session
           ? `Offline copy for ${state.session.displayName}`
           : "Offline saved copy";
-        setBanner("Saved readings are available while the secure Google connection is unavailable. New comments stay on this device until access is confirmed.", "info");
-        setSyncStatus("Offline · saved readings and drafts available");
+        setReaderStatus("connection", "The secure connection is unavailable. Saved readings remain accessible and new comments stay on this device.", {
+          title: "Secure connection unavailable", action: () => syncSharedActivity().catch(() => {}), actionLabel: "Retry secure sync"
+        });
         return false;
       }
     };
@@ -5432,7 +5455,6 @@
       }
       state.readerCodeSubmitting = true;
       updateReaderCodeSubmitState();
-      element("readerCodeStatus").textContent = "Checking your private reader code…";
       state.readerCode = code;
       try {
         await startAuthorizedApplication({allowCached: false});
@@ -5453,7 +5475,7 @@
 
   async function init() {
     state.lastFatal = readFatalDiagnostic();
-    setSyncStatus("Preparing…");
+    installReaderStatus();
     state.store = await createBrowserStore();
     state.adapter = root.google && root.google.script && root.google.script.run
       ? productionAdapter()
@@ -5493,7 +5515,6 @@
       ? "Access could not be confirmed. Check your private reader code and connection."
       : "The reader could not finish opening. Reopen the app and retry this reading.";
     setBanner(`${publicMessage} Error code: ${code}.`, "error");
-    setSyncStatus("Unavailable");
     ["nextPage", "finishReading", "submitComment", "refreshComments", "refreshCalendar", "syncOutbox", "openSelectedReading", "previousMonth", "nextMonth"].forEach((id) => {
       if (element(id)) element(id).disabled = true;
     });
@@ -5560,6 +5581,7 @@
     renderSafeMarkdown,
     safeExternalUrl,
     safeVersionedAppUrl,
+    setReaderStatus,
     selectedDayVerseSelection,
     scriptureFailureMayRetry,
     scriptureDisplaySegments,

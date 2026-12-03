@@ -16,9 +16,7 @@ const MAX_PUBLIC_ASSET_BYTES = 750_000;
 const PWA_UPDATE_PANEL = `
       <section id="pwaUpdatePanel" class="update-panel global-panel" aria-labelledby="pwaUpdateHeading" hidden>
         <div>
-          <p class="eyebrow">Update downloaded</p>
-          <h2 id="pwaUpdateHeading">A newer reader is ready</h2>
-          <p>The new public shell has been verified and can replace this installed version now.</p>
+          <p id="pwaUpdateHeading">Restart when you’re ready to apply the update.</p>
         </div>
         <button id="pwaUpdateButton" class="primary-button" type="button">Restart with update</button>
       </section>`;

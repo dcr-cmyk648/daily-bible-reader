@@ -77,6 +77,8 @@
     selectedTrigger = null;
     var popover = element("highlightPopover");
     if (popover) popover.hidden = true;
+    if (root.document.documentElement) delete root.document.documentElement.dataset.verseDetails;
+    if (api.setReaderStatus) api.setReaderStatus("highlights", "");
     if (restoreFocus !== false && trigger && root.document.contains(trigger)) {
       focusElement(trigger);
     }
@@ -216,14 +218,13 @@
     action.textContent = own ? "Remove my highlight" : "Highlight this verse";
     action.dataset.action = own ? "delete" : "create";
     action.disabled = writing || (!context.online && !canRetryAccess);
-    element("highlightStatus").textContent = writing
-      ? "Saving this change…"
-      : statusMessage || (context.online
-        ? ""
-        : canRetryAccess
-          ? "Shared highlights need to reconnect. Tap to retry."
-        : "Shared highlights require a confirmed connection.");
+    if (api.setReaderStatus) api.setReaderStatus("highlights", statusMessage || (context.online
+      ? ""
+      : canRetryAccess
+        ? "Shared highlights need to reconnect. Tap the highlight button to retry."
+        : "Shared highlights require a confirmed connection."));
     popover.hidden = false;
+    if (root.document.documentElement) root.document.documentElement.dataset.verseDetails = "";
   }
 
   function renderVerseCommentary() {
@@ -307,7 +308,7 @@
       applyHighlightState();
     } catch (_) {
       if (selectedReference && !element("highlightPopover").hidden) {
-        element("highlightStatus").textContent = "Shared highlights are temporarily unavailable; the reading remains usable.";
+        if (api.setReaderStatus) api.setReaderStatus("highlights", "Shared highlights are temporarily unavailable.");
       }
     }
   }

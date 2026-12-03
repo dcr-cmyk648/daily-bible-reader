@@ -76,7 +76,7 @@ test("cached-shell confirmation waits for authoritative bootstrap before depende
   const outbox = source.slice(source.indexOf("async function flushOutbox"), source.indexOf("async function syncSharedActivity"));
   assert.match(refresh, /await state\.adapter\.getBootstrapData\(\)/);
   assert.match(refresh, /return true;/);
-  assert.match(refresh, /contentServiceFailure\(error\)[\s\S]*?saved data retained/);
+  assert.match(refresh, /setReaderStatus\("connection", "Couldn’t refresh the study service\. Saved data is still available\."/);
   assert.doesNotMatch(refresh, /startConfirmedBackgroundWork/);
   assert.ok(confirm.indexOf("await refreshBootstrapAfterConfirmation(expectedAuthorId)") <
     confirm.indexOf("state.serverAccessConfirmed = true"));
@@ -581,7 +581,7 @@ test("production startup uses a bounded code-only Pages loader instead of an inl
   assert.match(frontend, /document\.readyState === "loading"/);
   assert.match(frontend, /addEventListener\("DOMContentLoaded", start, \{once: true\}\)/);
   assert.match(frontend, /document\.getElementById\("appMain"\)\) start\(\)/);
-  assert.match(frontend, /setSyncStatus\("Preparing…"\)/);
+  assert.match(frontend, /async function init\(\)[\s\S]*?installReaderStatus\(\)/);
   assert.match(frontend, /"SERVER_TIMEOUT"/);
   assert.match(boot, /Loading application…/);
   assert.match(boot, /setTimeout\(showRecovery, 8000\)/);
@@ -1012,7 +1012,7 @@ test("content readiness requires every end-to-end study component and exposes th
   assert.doesNotMatch(source, /Tomorrow's full study is not yet prepared/);
   assert.match(source, /contentDiagnosticsArePrivateToOwner/);
   assert.match(source, /async function revalidateOpenReading\(entry\)/);
-  assert.match(source, /Study updated to the newest version/);
+  assert.match(source, /setReaderStatus\("preparation",/);
 });
 
 test("selected calendar days show a validated reference and may render session-memory ESV", () => {
@@ -1032,7 +1032,7 @@ test("selected calendar days show a validated reference and may render session-m
   assert.match(html, /id="selectedDayVerseText"/);
   assert.match(html, /id="selectedDayVerseNotice"/);
   assert.match(source, /verseTextFromScripture\(scripture, selection\)/);
-  assert.match(source, /ESV · prefetched in memory for this session/);
+  assert.match(source, /rememberedVerseOfDay\(entry\.readingId, selection\)/);
   assert.doesNotMatch(source, /The exact ESV wording appears after you open the reading/);
 });
 
@@ -1375,7 +1375,7 @@ test("a suspended installed reader advances the selected day at Detroit midnight
   assert.match(refresh, /state\.calendarMonthDate = dateOnlyFromParts/);
   assert.match(refresh, /state\.selectedCalendarDate = todayDate/);
   assert.match(source, /function resumeApplication\(\)[\s\S]*?refreshCurrentCalendarDate\(\)[\s\S]*?renderCalendar\(\)/);
-  assert.match(source, /root\.addEventListener\("online", resumeApplication\)/);
+  assert.match(source, /root\.addEventListener\("online", \(\) => \{[\s\S]*?resumeApplication\(\)/);
   assert.match(source, /root\.addEventListener\("pageshow", resumeApplication\)/);
 });
 
@@ -1425,12 +1425,11 @@ test("cached readings paint first, then use one confirmed recovery to rerender a
   assert.match(revalidation, /persistPrivatePayload\(entry\.readingId, payload, request\)/);
   assert.doesNotMatch(revalidation, /renderCommentary\(/);
   assert.match(revalidation, /handleCurrentRequestDenial\(error, context, "content-refresh"\)\) return \{state: "denied"\};/);
-  assert.match(loadReading, /setSyncStatus\("Saved reading shown · checking for updates"\)/);
+  assert.match(loadReading, /if \(result\.source === "cache"\) retryOpenReadingSync\(\)/);
   assert.match(loadReading, /retryOpenReadingSync\(\)\.catch/);
   assert.ok(loadReading.indexOf("retryOpenReadingSync().catch") <
     loadReading.indexOf("refreshComments({background: true, readingId: entry.readingId})"));
-  assert.match(loadReading, /refresh\.state === "refreshed"\) setSyncStatus\("Reading synchronized"\)/);
-  assert.match(loadReading, /refresh\.state === "retryable"\) setSyncStatus\("Saved reading shown · secure sync retry available"\)/);
+  assert.match(loadReading, /return commentaryRefresh\.request\(\)/);
   assert.match(source, /renderHistoricalContextPanels\(comprehensivePartition\.context, sources \|\| \[\]\)/);
 });
 
@@ -1481,7 +1480,7 @@ test("reading Sync and resume retry the open payload without duplicate commentar
   assert.match(persist, /privatePayloadRevision\(previous\) !== privatePayloadRevision\(payload\)[\s\S]*?renderCommentary\(commentary, payload\.sources \|\| state\.sources \|\| \[\]\)/);
   assert.doesNotMatch(revalidation, /renderCommentary\(/);
   assert.match(manualSync, /const access = await recoverServerAccess\(\{force: true\}\);\s*if \(access === null\) return;/);
-  assert.match(manualSync, /if \(!access\) \{[\s\S]*?secure sync retry available/);
+  assert.match(manualSync, /if \(!access\) \{[\s\S]*?Retry secure sync/);
   assert.ok(manualSync.indexOf("await recoverServerAccess({force: true})") < manualSync.indexOf("await retryOpenReadingSync()"));
   assert.match(manualSync, /const refresh = await retryOpenReadingSync\(\);/);
   assert.match(manualSync, /await flushOutbox\(\);/);
@@ -1526,11 +1525,9 @@ test("calendar uses a compact monthly selector with two-reader dots and a date-s
 test("successful ESV rendering omits the informational banner above Scripture", () => {
   const source = fs.readFileSync(path.join(__dirname, "../app/frontend/app.js"), "utf8");
   const successRender = source.slice(source.indexOf('element("translationLabel").textContent = "Page 2 · ESV Scripture"'), source.indexOf("async function persistScripture"));
-  assert.match(successRender, /scriptureState\.hidden = sourceLabel !== "cache"/);
-  assert.match(successRender, /Saved ESV text is shown from this device/);
-  assert.doesNotMatch(successRender, /Official ESV text retrieved for this screen/);
-  assert.match(source, /function renderScriptureUnavailable\(message\)[\s\S]*scriptureState\.hidden = false/);
-  assert.match(source, /Retrieving official ESV text through the authenticated server/);
+  assert.doesNotMatch(successRender, /scriptureState|Saved ESV text is shown|Official ESV text retrieved/);
+  assert.match(source, /function renderScriptureUnavailable\(message\)[\s\S]*?setReaderStatus\("scripture",/);
+  assert.match(source, /if \(!cached && !displayed\) element\("scriptureContent"\)\.dataset\.pending = "true"/);
 });
 
 test("reading navigation is three pages and Finished returns to the calendar", () => {
@@ -1591,16 +1588,15 @@ test("a multi-chapter bridge day stays one reading and one Scripture page", () =
   assert.match(frontend, /cacheKey: `ESV:\$\{scripture\.readingId\}:\$\{passageIndex\}`/);
 });
 
-test("unavailable Scripture state is a full exact-passage link", () => {
+test("unavailable Scripture offers an exact-passage link in the fixed status slot", () => {
   const html = fs.readFileSync(path.join(__dirname, "../app/frontend/index.html"), "utf8");
   const frontend = fs.readFileSync(path.join(__dirname, "../app/frontend/app.js"), "utf8");
   const css = fs.readFileSync(path.join(__dirname, "../app/frontend/styles.css"), "utf8");
-  assert.match(html, /<a id="scriptureState" class="inline-state scripture-state-link" aria-live="polite">/);
+  assert.match(html, /<a id="openEsvLink"/);
   const unavailable = frontend.slice(frontend.indexOf("function renderScriptureUnavailable"), frontend.indexOf("function highlightContext"));
-  assert.match(unavailable, /scriptureState\.href = exactUrl/);
-  assert.match(unavailable, /scriptureState\.target = "_blank"/);
+  assert.match(unavailable, /href: exactUrl, actionLabel: exactUrl \? "Open on ESV\.org"/);
   assert.match(unavailable, /Open the exact passage on ESV\.org/);
-  assert.match(css, /\.scripture-state-link\[href\]/);
+  assert.match(css, /#readerStatus,[\s\S]*?position: fixed/);
 });
 
 test("transient Scripture failures retry once without retrying policy failures", async () => {

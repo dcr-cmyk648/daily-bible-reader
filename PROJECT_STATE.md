@@ -1,3 +1,11 @@
+## 2026-12-03 — Fixed reader status slot ready for iPhone canary acceptance
+
+The December 3 layout work order removes routine startup, reading, Scripture, commentary, calendar and discussion progress copy from the reader. The fixed, expandable status slot announces actionable failures, offline state, study-preparation notices and reader updates. Orientation, Scripture, the book introduction, the main synthesis and selected verses have reserved first-load space. A same-passage Scripture retry continues displaying saved text. Recovery controls, ESV attribution, private preparation visibility and the existing commentary refresh controller remain in use.
+
+Canary [27f2da785d00a5d3](https://dcr-cmyk648.github.io/daily-bible-reader/web/pwa-canary/canaries/27f2da785d00a5d3/) pins frontend `a3ef046e70759c61` without selecting it. The unselected publisher verifies the candidate against source and guards all selected release bytes. The installed-iPhone gate is pending. On the canary, cold-launch, open a saved reading, scroll midway, and sync or background and reopen it. Check offline recovery and the expanded status controls without losing the reading position. The Apps Script deployments and the native Henry and daily automations were outside this work order.
+
+The 390×844 fabricated saved-reading test measured zero layout shift and the same scroll and verse anchor through commentary refresh, discussion and calendar failure/recovery, a saved Scripture retry and an update prompt. The public backend status and missing-code denial probes passed.
+
 ## 2026-11-30T01:22:09.443Z — Genesis 50 and Psalm 10 Henry coverage restored
 
 The evening CIM unblock check passed the unchanged pinned reviewer process-identity probe in 501 ms. A sandboxed self-query returned Access denied immediately. Together with the reported host-wide WMI hang and subsequent outside-sandbox recovery, the results distinguish the earlier scoped timeouts from the sandbox’s access restriction. The validator’s Windows query already has a 10-second subprocess timeout, and the separate Windows owner inventory has a 30-second limit.

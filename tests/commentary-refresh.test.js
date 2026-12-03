@@ -138,33 +138,28 @@ test("freshness text retains the last successful check when a subsequent check f
 test("successful background discussion cannot erase a commentary failure indicator", async () => {
   const source = fs.readFileSync(path.join(__dirname, "../app/frontend/app.js"), "utf8");
   const take = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
-  const nodes = {
-    commentaryRefreshStatus: {dataset: {}, hidden: false},
-    commentaryRefreshMessage: {textContent: ""},
-    retryCommentaryRefresh: {hidden: true}
-  };
-  let discussionStatus = "";
+  const notices = new Map();
   const sandbox = {
-    root: {document: {}}, element: id => nodes[id],
     commentaryRefreshPresentation: app.commentaryRefreshPresentation,
     state: {currentEntry: {readingId: "FABRICATED-READING-A"}, commentSyncToken: 0,
       adapter: {listComments: async () => []}, store: {getAll: async () => []}},
     recoverServerAccess: async () => true, replaceCommentSnapshots: async () => {},
     captureReadingView: () => ({}), readingViewIsCurrent: () => true, readerSessionIsCurrent: () => true,
     updateReadingCompletion() {}, renderComments: async () => {}, loadCachedDiscussion: async () => {},
-    setSyncStatus: text => { discussionStatus = text; }
+    setReaderStatus: (key, text, options) => notices.set(key, {text, options}),
+    retryOpenReadingSync() {}
   };
   vm.createContext(sandbox);
   vm.runInContext(take("  function renderCommentaryRefreshStatus(", "  async function revalidateOpenReading(") +
     take("  async function refreshComments(", "  async function queueComment("), sandbox);
   const h = setup(async () => ({state: "failed"}), {onChange: snapshot => sandbox.renderCommentaryRefreshStatus(snapshot)});
   await h.controller.request();
-  const warning = nodes.commentaryRefreshMessage.textContent;
+  const warning = notices.get("commentary").text;
   assert.match(warning, /couldn’t check for updates/);
   await sandbox.refreshComments({background: true});
-  assert.equal(discussionStatus, "Discussion synchronized");
-  assert.equal(nodes.commentaryRefreshMessage.textContent, warning);
-  assert.equal(nodes.retryCommentaryRefresh.hidden, false);
+  assert.equal(notices.get("discussion").text, "");
+  assert.equal(notices.get("commentary").text, warning);
+  assert.equal(notices.get("commentary").options.actionLabel, "Retry commentary");
 });
 
 function persistenceSandbox(tracker, controller, initial) {

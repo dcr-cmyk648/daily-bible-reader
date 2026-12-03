@@ -27,13 +27,13 @@ test("approval details are owner-only, bounded and optional", () => {
 });
 test("approval stays red even with a complete downloaded window; resolution clears it", () => {
   const source=fs.readFileSync(require.resolve("../app/frontend/app.js"),"utf8");
-  const nodes=Object.fromEntries(["contentReadinessAlert","contentReadinessTitle","contentReadinessMessage"].map(id=>[id,{dataset:{},setAttribute(){}}]));
+  let notice;
   const state={bootstrap:{preparationStatus:status}};
-  const box={state,element:id=>nodes[id],contentDiagnosticsArePrivateToOwner:()=>true,preparationNotice:app.preparationNotice};
+  const box={state,setReaderStatus:(key,message,options)=>{notice={key,message,...options};},contentDiagnosticsArePrivateToOwner:()=>true,preparationNotice:app.preparationNotice};
   vm.createContext(box);vm.runInContext(source.slice(source.indexOf("  function renderContentReadiness("),source.indexOf("  function renderSelectedDay(")),box);
   box.renderContentReadiness({state:"green",target:8});
-  assert.equal(nodes.contentReadinessAlert.hidden,false);assert.equal(nodes.contentReadinessAlert.dataset.state,"approval");
-  assert.match(nodes.contentReadinessMessage.textContent,/BibleApp Manager/);
+  assert.equal(notice.urgent,true);assert.equal(notice.title,"Study preparation needs approval");
+  assert.match(notice.message,/BibleApp Manager/);
   state.bootstrap.preparationStatus={...status,state:"ready"};box.renderContentReadiness({state:"green",target:8});
-  assert.equal(nodes.contentReadinessAlert.hidden,true);
+  assert.equal(notice.message,"");
 });

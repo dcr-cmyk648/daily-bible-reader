@@ -33,7 +33,6 @@
     "submitHighlightEvent",
     "forgetReaderEnrollment"
   ]);
-  var bootFinished = false;
   var pendingRequests = new Map();
   var responseListenerInstalled = false;
   var updateRegistration = null;
@@ -153,25 +152,16 @@
 
   function installBootBridge() {
     root.DBRBoot = {
-      phase: function phase(message) {
-        if (!bootFinished && message) setText("syncStatus", message);
-      },
       fail: function fail(message) {
         showFatal(message || "The application code did not start.");
       },
       coreStarted: function coreStarted() {
         markStartupMilestone("applicationCodeLoaded");
-        if (!bootFinished) setText("syncStatus", "Opening saved reader…");
-      },
-      ready: function ready() {
-        bootFinished = true;
       }
     };
   }
 
   function showFatal(message) {
-    bootFinished = true;
-    setText("syncStatus", "Startup interrupted");
     var banner = element("stateBanner");
     if (banner) {
       banner.hidden = false;

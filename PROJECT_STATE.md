@@ -4,7 +4,7 @@ Matthew 19 for December 9 passed the installed v2 citation-repair workflow for t
 
 The `mhc:sync-latest` publication uploaded immutable Henry metadata before advancing the private manifest. The metadata and manifest matched exactly on Drive. Authenticated v34 single and batch readbacks both matched the approved chapter payload, and the installed ledger records the job as published.
 
-Authenticated December 3–10 health confirmed all eight devotionals, all seven applicable chapter Henry layers, and seven complete future days. The ready heartbeat passed byte-exact Drive and authenticated v34 status readbacks. All five schedules were read back as active. Private receipts are under the December 3 Matthew 19 work order.
+Authenticated December 3–10 health confirmed all eight devotionals, all seven applicable chapter Henry layers, and seven complete future days. The ready heartbeat passed byte-exact Drive and authenticated v34 status readbacks. The selected reader still shows “Study preparation needs attention,” with zero unavailable devotionals, three complete future days, and one full-commentary link for the Job introduction. All five schedules were read back as active. Private receipts are under the December 3 Matthew 19 work order.
 
 ## 2026-12-03 — Missed daily runs recovered
 

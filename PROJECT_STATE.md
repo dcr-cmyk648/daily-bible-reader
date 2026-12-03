@@ -1,3 +1,15 @@
+## 2026-12-03 — Missed daily runs recovered
+
+The desktop relaunch started delayed scheduled work. The four content lanes reached terminal states and the native writer lock was clear before the supervised catch-up began. The scheduler recorded no wakes between the start of December 2 and the December 3 desktop relaunch. The local scheduler and manager checks both depend on the desktop app. The selected reader detects stale preparation when it renders. An exact selected-release check found the existing warning starts at 30 hours. Changing it to about 26 hours requires a reader update outside the work order.
+
+Matthew 19 for December 9 resumed the preserved reviewed draft. Job 2 for December 10 was researched and reviewed under its own fresh work order. Each passed source, private-content, safety, and all 475 offline tests. Both publications verified five immutable files, the manifest promoted last, and authenticated v34 single and batch payload equality.
+
+The receipt-bound primary Henry run completed drafts for both chapters. Independent review held Matthew 19 for source-citation corrections, so its verified full chapter link serves readers. Job 2 passed independent review with eleven replacement blurbs, including a source-preserving wording adjustment in verse 4. The pinned validation helper passed all six gates. The new Henry metadata and manifest read back exactly, authenticated v34 returned the complete layer, and the native job is published.
+
+Authenticated December 3–10 health has eight prepared devotionals and six of seven applicable chapter Henry layers. Five future days are complete by that measure. The status heartbeat preserved 125 reading pointers and passed byte-exact and authenticated readback at 11:29 Eastern. The selected reader shows “Study preparation needs attention,” a fresh December 3 heartbeat, zero unavailable devotionals, three complete future days, and two full-commentary links. The panel also counts the Job introduction’s full-commentary link as a Henry gap. The chapter-only health metric excludes that introduction.
+
+All five schedules were read back as ACTIVE. The scheduler’s next Eastern times were December 3 at 13:00:20 for the manager inbox, then December 4 at 00:20:18 for daily preparation, 01:05:05 for Henry primary, 01:45:59 for fallback, and 02:21:26 for review. Sharing, deployment selections, the reader source, and the installed automation definitions were preserved. The private receipts are under the December 3 catch-up work order.
+
 ## 2026-12-03 — Fixed reader status slot ready for iPhone canary acceptance
 
 The December 3 layout work order removes routine startup, reading, Scripture, commentary, calendar and discussion progress copy from the reader. The fixed, expandable status slot announces actionable failures, offline state, study-preparation notices and reader updates. Orientation, Scripture, the book introduction, the main synthesis and selected verses have reserved first-load space. A same-passage Scripture retry continues displaying saved text. Recovery controls, ESV attribution, private preparation visibility and the existing commentary refresh controller remain in use.

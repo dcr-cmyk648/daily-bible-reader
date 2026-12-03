@@ -1,3 +1,11 @@
+## 2026-12-03 — Matthew 19 condensed Henry layer published
+
+Matthew 19 for December 9 passed the installed v2 citation-repair workflow for three packets covering verses 3, 8, 13, 24, and 28. A fresh independent Sol 6.2 high review checked all 30 verses against the six repaired and preserved source packets. The approved review contains 28 replacement blurbs, with primary wording refinements in verses 19 and 27. All six gates in the pinned validation helper passed.
+
+The `mhc:sync-latest` publication uploaded immutable Henry metadata before advancing the private manifest. The metadata and manifest matched exactly on Drive. Authenticated v34 single and batch readbacks both matched the approved chapter payload, and the installed ledger records the job as published.
+
+Authenticated December 3–10 health confirmed all eight devotionals, all seven applicable chapter Henry layers, and seven complete future days. The ready heartbeat passed byte-exact Drive and authenticated v34 status readbacks. All five schedules were read back as active. Private receipts are under the December 3 Matthew 19 work order.
+
 ## 2026-12-03 — Missed daily runs recovered
 
 The desktop relaunch started delayed scheduled work. The four content lanes reached terminal states and the native writer lock was clear before the supervised catch-up began. The scheduler recorded no wakes between the start of December 2 and the December 3 desktop relaunch. The local scheduler and manager checks both depend on the desktop app. The selected reader detects stale preparation when it renders. An exact selected-release check found the existing warning starts at 30 hours. Changing it to about 26 hours requires a reader update outside the work order.

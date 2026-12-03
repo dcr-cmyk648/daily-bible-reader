@@ -15,7 +15,7 @@ function harness({cached = true, error = fault("CONTENT_INVALID")} = {}) {
   const data = new Map(), local = new Map(), nodes = new Map(), timers = new Map();
   class Node {
     constructor(tag = "div") { this.tagName = tag; this.children = []; this.dataset = {}; this.disabled = false;
-      this.hidden = false; this.value = ""; this.href = ""; this._text = "";
+      this.hidden = false; this.value = ""; this.href = ""; this._text = ""; this.listeners = {};
       this.classList = {add() {}, remove() {}, toggle() {}, contains() { return false; }}; }
     get textContent() { return this._text + this.children.map(child => child.textContent || "").join(""); }
     set textContent(value) { this._text = String(value); this.children = []; }
@@ -24,7 +24,8 @@ function harness({cached = true, error = fault("CONTENT_INVALID")} = {}) {
     append(...children) { this.children.push(...children); }
     setAttribute(key, value) { this[key] = value; }
     removeAttribute(key) { delete this[key]; }
-    addEventListener() {}
+    addEventListener(type, listener) { this.listeners[type] = listener; }
+    contains(node) { return node === this || this.children.some(child => child.contains(node)); }
     querySelectorAll() { return []; }
     querySelector() { return null; }
     focus() {}
@@ -40,11 +41,15 @@ function harness({cached = true, error = fault("CONTENT_INVALID")} = {}) {
   const source = fs.readFileSync(require.resolve("../app/frontend/app.js"), "utf8").replace("    bootstrapRecordIsFresh,",
     "    __test: {state, cachedPrivatePayload, persistPrivatePayload, readingPayloadWithCache, revalidateOpenReading, loadReading, openReading, showHome, scheduleDraftSave, submitNewComment, retryOpenReadingSync, refreshComments, readFatalDiagnostic},\n    bootstrapRecordIsFresh,");
   vm.runInNewContext(source, context);
+  const headerStatus = node("headerStatus");
   const updates = node("pwaUpdatePanel");
   updates.hidden = true;
   let updateChanged;
+  const documentListeners = {};
   context.MutationObserver = class { constructor(callback) { updateChanged = callback; } observe() {} };
-  context.document = {visibilityState: "visible", body: new Node("body"),
+  context.document = {visibilityState: "visible",
+    querySelector: selector => selector === ".header-status" ? headerStatus : null,
+    addEventListener(type, listener) { documentListeners[type] = listener; },
     getElementById: id => id === "updatePanel" ? null : node(id), querySelectorAll() { return []; },
     createElement: tag => new Node(tag), createTextNode: text => { const result = new Node("text"); result.textContent = text; return result; }};
   const api = context.DailyBibleReader, hooks = api.__test, state = hooks.state;
@@ -70,11 +75,12 @@ function harness({cached = true, error = fault("CONTENT_INVALID")} = {}) {
   if (cached) data.set("privateContent:" + entries[0].readingId, record);
   const draft = {draftKey: "comment:" + entries[0].readingId, body: "FABRICATED retained draft", readingId: entries[0].readingId};
   data.set("commentDrafts:" + draft.draftKey, draft);
-  const status = key => context.document.body.children[0]?.children[1]?.children[1].children
+  const status = key => headerStatus.children[0]?.children[2].children
     .find(row => row.dataset.statusKey === key);
   return {api, hooks, state, node, nodes, data, local, payload, record, entries, fixture, status,
-    statusHost: () => context.document.body.children[0],
-    showUpdate() { updates.hidden = false; updateChanged(); },
+    statusHost: () => headerStatus.children[0],
+    setUpdate(visible) { updates.hidden = !visible; updateChanged(); },
+    tapOutside() { documentListeners.pointerdown({target: node("readingView")}); },
     timers, setResponse(value) { next = value; }};
 }
 
@@ -94,7 +100,7 @@ test("publication-time content failure keeps a matching prepared saved study and
   assert.equal(h.data.get("privateContent:" + h.entries[0].readingId).payload, h.payload);
 });
 
-test("refresh failures, comment checks and PWA updates change only the fixed status host", async () => {
+test("warnings and updates use a header icon with an opt-in popover outside the reading flow", async () => {
   const h = harness({error: fault("SERVER_UNAVAILABLE")});
   await h.hooks.loadReading(h.entries[0].readingId);
   await flush();
@@ -103,14 +109,23 @@ test("refresh failures, comment checks and PWA updates change only the fixed sta
   const host = h.statusHost();
   assert.equal(host.id, "readerStatus");
   assert.equal(host.children[0]["aria-live"], "polite");
-  const rows = host.children[1].children[1].children;
+  const [, button, popover] = host.children;
+  const rows = popover.children;
+  assert.equal(button.hidden, false);
+  assert.match(button["aria-label"], /Couldn’t refresh commentary/);
+  assert.equal(popover.hidden, true);
   assert.ok(rows.includes(h.status("commentary")));
   h.state.adapter.listComments = async () => { throw fault("COMMENT_STORE_UNAVAILABLE"); };
   await h.hooks.refreshComments();
   assert.ok(rows.includes(h.status("discussion")));
-  h.showUpdate();
+  h.setUpdate(true);
   assert.ok(rows.includes(h.node("pwaUpdatePanel")));
   assert.match(host.children[0].textContent, /Reader update available/);
+  button.listeners.click();
+  assert.equal(button["aria-expanded"], "true");
+  assert.equal(popover.hidden, false);
+  h.tapOutside();
+  assert.equal(popover.hidden, true);
   h.state.adapter.listComments = async () => [];
   h.setResponse(h.payload);
   await h.hooks.retryOpenReadingSync();
@@ -118,12 +133,19 @@ test("refresh failures, comment checks and PWA updates change only the fixed sta
   assert.equal(h.status("discussion").hidden, true);
   assert.equal(h.status("commentary").hidden, true);
   assert.equal(h.node("pwaUpdatePanel").hidden, false);
+  assert.equal(button["aria-label"], "Reader update available");
+  assert.equal(button.textContent, "↻");
+  h.setUpdate(false);
+  assert.equal(button.hidden, true);
+  assert.equal(popover.hidden, true);
   assert.deepEqual(reading.children, originalChildren);
   assert.equal(h.statusHost(), host);
   const html = fs.readFileSync(require.resolve("../app/frontend/index.html"), "utf8");
   assert.doesNotMatch(html, /id="(?:calendarStatus|scriptureState|draftStatus|contentReadinessAlert)"/);
   const css = fs.readFileSync(require.resolve("../app/frontend/styles.css"), "utf8");
-  assert.match(css, /#readerStatus,\s*#appMain > \.update-panel\s*\{\s*position: fixed;/);
+  assert.match(css, /#readerStatus\s*\{\s*position: absolute;/);
+  assert.match(css, /\.header-status\s*\{[^}]*padding-right: 2\.75rem;/);
+  assert.match(css, /#appMain > \.update-panel\s*\{\s*display: none;/);
 });
 
 test("no usable cache clears the previous study, keeps home usable and draft intact, then restores only validated content", async () => {

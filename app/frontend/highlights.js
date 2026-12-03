@@ -77,7 +77,6 @@
     selectedTrigger = null;
     var popover = element("highlightPopover");
     if (popover) popover.hidden = true;
-    if (root.document.documentElement) delete root.document.documentElement.dataset.verseDetails;
     if (api.setReaderStatus) api.setReaderStatus("highlights", "");
     if (restoreFocus !== false && trigger && root.document.contains(trigger)) {
       focusElement(trigger);
@@ -224,7 +223,6 @@
         ? "Shared highlights need to reconnect. Tap the highlight button to retry."
         : "Shared highlights require a confirmed connection."));
     popover.hidden = false;
-    if (root.document.documentElement) root.document.documentElement.dataset.verseDetails = "";
   }
 
   function renderVerseCommentary() {

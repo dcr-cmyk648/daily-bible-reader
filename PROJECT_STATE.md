@@ -1,3 +1,9 @@
+## 2026-12-03 — Header status icon replaces the canary banner
+
+Owner feedback accepted the reading stability in canary `27f2da785d00a5d3` and rejected its fixed banner. Unselected canary [213be1f9fa0e7f0a](https://dcr-cmyk648.github.io/daily-bible-reader/web/pwa-canary/canaries/213be1f9fa0e7f0a/) pins frontend `03350106b164fdf7`. A warning or update glyph uses the existing top-right header chrome and scrolls away with it. The button names the active issue for screen readers. Its tap-out popover holds the details and actions. First-load spacing and visible saved Scripture are carried forward from the prior canary.
+
+The 390×844 fabricated saved-reading regression measured identical header height and scroll and verse positions through refresh, comment and calendar checks, offline and online transitions, and an update prompt. It measured zero layout shift and confirmed that tapping outside closes the popover. The public backend status and missing-code denial passed. The selected release was byte-guarded during the unselected build. The new canary awaits installed-iPhone acceptance.
+
 ## 2026-12-03 — Matthew 19 condensed Henry layer published
 
 Matthew 19 for December 9 passed the installed v2 citation-repair workflow for three packets covering verses 3, 8, 13, 24, and 28. A fresh independent Sol 6.2 high review checked all 30 verses against the six repaired and preserved source packets. The approved review contains 28 replacement blurbs, with primary wording refinements in verses 19 and 27. All six gates in the pinned validation helper passed.

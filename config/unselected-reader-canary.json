@@ -1,9 +1,9 @@
 {
   "schemaVersion": "unselected-reader-canary/v1",
-  "id": "27f2da785d00a5d3",
-  "frontendReleaseId": "a3ef046e70759c61",
-  "builtPwaReleaseId": "a2b95c44976b2b6e",
-  "url": "https://dcr-cmyk648.github.io/daily-bible-reader/web/pwa-canary/canaries/27f2da785d00a5d3/",
+  "id": "213be1f9fa0e7f0a",
+  "frontendReleaseId": "03350106b164fdf7",
+  "builtPwaReleaseId": "8563f49d9515ff35",
+  "url": "https://dcr-cmyk648.github.io/daily-bible-reader/web/pwa-canary/canaries/213be1f9fa0e7f0a/",
   "installedPhoneAcceptance": "pending",
   "productionHashes": {
     "web/release.json": "8e2921aacfa8ba3cd3acc22c2b3398bb37b22b543b50bb8a7a910345db681380",

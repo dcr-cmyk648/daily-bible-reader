@@ -1164,34 +1164,58 @@
   let readerStatus;
 
   function installReaderStatus() {
-    if (readerStatus || !root.document || !root.document.body) return;
-    const host = root.document.createElement("aside");
+    if (readerStatus || !root.document) return;
+    const header = root.document.querySelector(".header-status");
+    if (!header) return;
+    const host = root.document.createElement("div");
     host.id = "readerStatus";
-    host.setAttribute("aria-label", "Reader status");
     const live = root.document.createElement("div");
     live.className = "visually-hidden";
     live.setAttribute("aria-live", "polite");
     live.setAttribute("aria-atomic", "true");
-    const details = root.document.createElement("details");
-    const summary = root.document.createElement("summary");
-    const heading = root.document.createElement("span");
+    const button = root.document.createElement("button");
+    button.id = "readerStatusButton";
+    button.type = "button";
+    button.hidden = true;
+    button.setAttribute("aria-controls", "readerStatusPopover");
+    button.setAttribute("aria-expanded", "false");
+    const glyph = root.document.createElement("span");
+    glyph.setAttribute("aria-hidden", "true");
+    button.appendChild(glyph);
     const list = root.document.createElement("div");
+    list.id = "readerStatusPopover";
     list.className = "reader-status-messages";
-    summary.appendChild(heading);
-    details.append(summary, list);
-    host.append(live, details);
-    root.document.body.appendChild(host);
+    list.setAttribute("role", "region");
+    list.setAttribute("aria-label", "Reader notices");
+    list.hidden = true;
+    host.append(live, button, list);
+    header.appendChild(host);
+
+    const setOpen = (open) => {
+      list.hidden = !open;
+      button.setAttribute("aria-expanded", String(open));
+    };
+    button.addEventListener("click", () => setOpen(list.hidden));
+    root.document.addEventListener("pointerdown", (event) => {
+      if (!list.hidden && !host.contains(event.target)) setOpen(false);
+    });
+    root.document.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape" || list.hidden) return;
+      setOpen(false);
+      button.focus();
+    });
+
     const entries = new Map();
     const render = () => {
       const active = [...entries.values()].filter((entry) => !entry.node.hidden);
-      const first = active.find((entry) => entry.urgent) || active[0];
-      const label = first ? first.title : "";
       const announcement = [...new Set(active.map((entry) => entry.title))].join(". ");
-      details.hidden = !first;
-      if (!first) details.open = false;
-      if (heading.textContent !== label) heading.textContent = label;
+      button.hidden = !active.length;
+      if (button.hidden) setOpen(false);
+      button.setAttribute("aria-label", announcement || "Reader status");
+      const warning = active.some((entry) => !entry.update);
+      glyph.textContent = warning ? "⚠︎" : "↻";
+      host.dataset.state = active.some((entry) => entry.urgent) ? "critical" : warning ? "warning" : "update";
       if (live.textContent !== announcement) live.textContent = announcement;
-      host.dataset.state = active.some((entry) => entry.urgent) ? "critical" : "info";
     };
     readerStatus = {entries, list, render};
     // Move the existing update controls together with their listeners. Older
@@ -1200,7 +1224,7 @@
       const panel = element(id);
       if (!panel) continue;
       list.appendChild(panel);
-      entries.set(id, {node: panel, title: "Reader update available"});
+      entries.set(id, {node: panel, title: "Reader update available", update: true});
       new root.MutationObserver(render).observe(panel, {attributes: true, attributeFilter: ["hidden"]});
     }
     render();

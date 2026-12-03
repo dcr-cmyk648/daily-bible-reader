@@ -1588,7 +1588,7 @@ test("a multi-chapter bridge day stays one reading and one Scripture page", () =
   assert.match(frontend, /cacheKey: `ESV:\$\{scripture\.readingId\}:\$\{passageIndex\}`/);
 });
 
-test("unavailable Scripture offers an exact-passage link in the fixed status slot", () => {
+test("unavailable Scripture offers an exact-passage link in the header status popover", () => {
   const html = fs.readFileSync(path.join(__dirname, "../app/frontend/index.html"), "utf8");
   const frontend = fs.readFileSync(path.join(__dirname, "../app/frontend/app.js"), "utf8");
   const css = fs.readFileSync(path.join(__dirname, "../app/frontend/styles.css"), "utf8");
@@ -1596,7 +1596,7 @@ test("unavailable Scripture offers an exact-passage link in the fixed status slo
   const unavailable = frontend.slice(frontend.indexOf("function renderScriptureUnavailable"), frontend.indexOf("function highlightContext"));
   assert.match(unavailable, /href: exactUrl, actionLabel: exactUrl \? "Open on ESV\.org"/);
   assert.match(unavailable, /Open the exact passage on ESV\.org/);
-  assert.match(css, /#readerStatus,[\s\S]*?position: fixed/);
+  assert.match(css, /#readerStatus\s*\{\s*position: absolute;/);
 });
 
 test("transient Scripture failures retry once without retrying policy failures", async () => {

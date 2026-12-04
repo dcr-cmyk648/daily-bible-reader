@@ -114,6 +114,45 @@ test("a fully complete shorter end-of-plan window is green without demanding sev
   }
 });
 
+test("preparation counts a devotional book introduction and only requires Henry for chapters", async () => {
+  const {input, horizon} = await scenario(10, 8, 8, "2026-10-10T08:00:00Z");
+  const intro = {...horizon[2], kind: "book_intro", passages: []};
+  input.entries[input.schedule.calendarDayIndex + 1] = intro;
+  const {fallback} = preparationFixture();
+  const introduction = fallback(intro);
+  introduction.commentary.overview = introduction.commentary.dailyIntroduction.markdown;
+  const link = introduction.commentary.henrySourceLink;
+  input.payloads.set(intro.readingId, introduction);
+  input.service.buffer.henryGaps = [intro.readingId];
+  input.service.buffer.fallbackReadingIds = [intro.readingId];
+  for (const henrySourceLink of [link, undefined]) {
+    introduction.commentary.henrySourceLink = henrySourceLink;
+    for (const authenticatedPayloads of [new Map(), input.payloads]) {
+      const healthy = app.evaluatePreparationReadiness({...input, authenticatedPayloads});
+      assert.equal(healthy.completeFutureDays, 7);
+      assert.equal(healthy.henryMissingCount, 0);
+      assert.equal(healthy.fallbackCount, 0);
+      assert.equal(app.preparationNotice(healthy, input.service, true), null);
+    }
+  }
+
+  introduction.commentary.henrySourceLink = link;
+  delete introduction.commentary.overview;
+  const missingIntro = app.evaluatePreparationReadiness(input);
+  assert.equal(missingIntro.devotionalMissingCount, 1);
+  assert.equal(missingIntro.henryMissingCount, 0);
+  assert.equal(missingIntro.nextGapEntry, intro);
+
+  introduction.commentary.overview = introduction.commentary.dailyIntroduction.markdown;
+  const chapter = horizon[4];
+  input.payloads.set(chapter.readingId, fallback(chapter));
+  const chapterDebt = app.evaluatePreparationReadiness({...input, authenticatedPayloads: input.payloads});
+  assert.equal(chapterDebt.completeFutureDays, 3);
+  assert.equal(chapterDebt.henryMissingCount, 1);
+  assert.equal(chapterDebt.fallbackCount, 1);
+  assert.equal(chapterDebt.nextGapEntry, chapter);
+});
+
 test("complete downloaded payloads cannot hide missing manifest membership or a measured Henry gap", async () => {
   const {input, payload, horizon} = await scenario(10, 3, 0, "2026-10-10T05:00:00Z");
   input.payloads = new Map(horizon.map(e => [e.readingId, payload(e)]));

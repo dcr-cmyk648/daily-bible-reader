@@ -2857,13 +2857,22 @@
       const payload = authenticated || payloadMap.get(entry.readingId);
       const report = payload ? readingPreparationReport(payload, entry) : null;
       const measuredHere = !authenticated && measured && buffer.readingIds.includes(entry.readingId);
-      const devotional = preparedIds.has(entry.readingId) &&
-        (measuredHere ? !buffer.devotionalGaps.includes(entry.readingId) : !report || report.prepared);
       const commentary = payload && (payload.commentary || payload.metadata);
-      const henry = measuredHere ? !buffer.henryGaps.includes(entry.readingId) && !buffer.fallbackReadingIds.includes(entry.readingId)
-        : report && (entry.kind === "book_intro" ? bookCommentaryIsComplete(commentary, entry) : hasCompleteHenryVerseLayer(payload, entry));
-      const fallback = measuredHere ? buffer.fallbackReadingIds.includes(entry.readingId)
-        : commentary && normalizedHenrySourceLink(commentary.henrySourceLink, entry, payload.sources);
+      const bookIntro = entry.kind === "book_intro";
+      let devotionalReady = measuredHere ? !buffer.devotionalGaps.includes(entry.readingId) : !report || report.prepared;
+      if (bookIntro && report) {
+        // The legacy report's book-overview component represents the optional
+        // Henry attachment. The panel needs the devotional overview itself.
+        const sections = commentary && Array.isArray(commentary.sections) ? commentary.sections : [];
+        const overview = commentary && commentary.overview || sections.find(section => section?.sectionId === "brief-overview")?.markdown;
+        devotionalReady = substantiveStudyText(overview, 20) &&
+          report.missingComponentIds.every(id => id === "book-overview");
+      }
+      const devotional = preparedIds.has(entry.readingId) && devotionalReady;
+      const fallback = !bookIntro && (measuredHere ? buffer.fallbackReadingIds.includes(entry.readingId)
+        : commentary && normalizedHenrySourceLink(commentary.henrySourceLink, entry, payload.sources));
+      const henry = bookIntro || (measuredHere ? !buffer.henryGaps.includes(entry.readingId) && !fallback
+        : report && hasCompleteHenryVerseLayer(payload, entry));
       return {entry, report, devotional, complete: devotional && Boolean(henry),
         henryMissing: devotional && Boolean(report || measuredHere) && !henry,
         fallback: devotional && !henry && Boolean(fallback)};

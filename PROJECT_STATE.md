@@ -1,3 +1,9 @@
+## 2026-12-04 — Preparation status counts Henry for chapters only
+
+The readiness panel treats a prepared book introduction as complete when its devotional material is present. A Henry overview or a full-commentary link is optional for that count. A missing devotional overview or a missing chapter verse layer still creates a gap. The publisher selected frontend `60f81495df072874` and PWA `eedcf6a7a20ec2c6` for this status-only release. The prior icon release is rollback frontend `03350106b164fdf7` and PWA `8563f49d9515ff35`.
+
+Job's normal devotional overview was verified in the restricted Drive files, authenticated reading payload, and the reader's 390px Book at a glance view. The live payload has a Henry source link in its bibliography, but no Henry overview shard renders as a separate card. The source link and display logic are retained.
+
 ## 2026-12-04 — Owner approved the header status icon for promotion
 
 The owner reported “Looks good” for installed-iPhone canary `213be1f9fa0e7f0a` and explicitly approved promotion. The individual phone steps were not itemized. The normal publisher selected frontend `03350106b164fdf7` and PWA `8563f49d9515ff35` at the existing install URL. Rollback is the preceding frontend `d10466c220e57574`, PWA `5c15731b7be732ae`, and the independent Apps Script version 23. The accepted canary record and owner receipt were archived privately. The immutable prior releases and canaries are retained.

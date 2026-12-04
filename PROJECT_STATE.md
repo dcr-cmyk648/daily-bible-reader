@@ -4,6 +4,10 @@ The readiness panel treats a prepared book introduction as complete when its dev
 
 Job's normal devotional overview was verified in the restricted Drive files, authenticated reading payload, and the reader's 390px Book at a glance view. The live payload has a Henry source link in its bibliography, but no Henry overview shard renders as a separate card. The source link and display logic are retained.
 
+The icon promotion in `aa72807` passed its local full check, Pages run `47323832647`, GitHub CI `47323834083` on retry, 13 live byte/MIME comparisons, and the authenticated 390px main smoke before 06:29 Eastern. The panel release in `2621a81` went out after 09:30 Eastern and passed the local full check, GitHub CI `47354675515`, Pages `47354674310`, 13 live byte/MIME comparisons, and the authenticated 390px main smoke.
+
+The aggregate status heartbeat preserved all 126 reading pointers, all lane receipts, and restricted sharing. Its exact Drive bytes and authenticated core timestamps matched. The deployed panel reports seven complete future days, zero unavailable devotionals and zero chapter Henry gaps. Its preparation notice is clear. Five prepared book introductions carry Henry source links, and all five separate Henry overview cards are hidden.
+
 ## 2026-12-04 — Owner approved the header status icon for promotion
 
 The owner reported “Looks good” for installed-iPhone canary `213be1f9fa0e7f0a` and explicitly approved promotion. The individual phone steps were not itemized. The normal publisher selected frontend `03350106b164fdf7` and PWA `8563f49d9515ff35` at the existing install URL. Rollback is the preceding frontend `d10466c220e57574`, PWA `5c15731b7be732ae`, and the independent Apps Script version 23. The accepted canary record and owner receipt were archived privately. The immutable prior releases and canaries are retained.

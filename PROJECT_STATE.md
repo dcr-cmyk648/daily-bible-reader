@@ -1,3 +1,7 @@
+## 2026-12-04 — Owner approved the header status icon for promotion
+
+The owner reported “Looks good” for installed-iPhone canary `213be1f9fa0e7f0a` and explicitly approved promotion. The individual phone steps were not itemized. The normal publisher selected frontend `03350106b164fdf7` and PWA `8563f49d9515ff35` at the existing install URL. Rollback is the preceding frontend `d10466c220e57574`, PWA `5c15731b7be732ae`, and the independent Apps Script version 23. The accepted canary record and owner receipt were archived privately. The immutable prior releases and canaries are retained.
+
 ## 2026-12-03 — Header status icon replaces the canary banner
 
 Owner feedback accepted the reading stability in canary `27f2da785d00a5d3` and rejected its fixed banner. Unselected canary [213be1f9fa0e7f0a](https://dcr-cmyk648.github.io/daily-bible-reader/web/pwa-canary/canaries/213be1f9fa0e7f0a/) pins frontend `03350106b164fdf7`. A warning or update glyph uses the existing top-right header chrome and scrolls away with it. The button names the active issue for screen readers. Its tap-out popover holds the details and actions. First-load spacing and visible saved Scripture are carried forward from the prior canary.

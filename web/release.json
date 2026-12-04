@@ -1,25 +1,25 @@
 {
   "schemaVersion": "dbr-static-release/v1",
   "loaderVersion": 1,
-  "releaseId": "d10466c220e57574",
+  "releaseId": "03350106b164fdf7",
   "assets": {
     "styles": {
       "name": "styles",
-      "path": "releases/d10466c220e57574/styles.css",
-      "integrity": "sha384-Qx4s/1HBYPu0PQmYqcxQ1XD+3TFCNoddEaNUWoekKySjY0z7iY24hzwlYByP7yWw",
-      "bytes": 27783
+      "path": "releases/03350106b164fdf7/styles.css",
+      "integrity": "sha384-xiIiw0e0PkiDJAs8PMBdGWKGWEDOfLCanvoHTFz8xN6Zvdjkbm5xplVnjVu0dP+z",
+      "bytes": 28551
     },
     "core": {
       "name": "core",
-      "path": "releases/d10466c220e57574/app.js",
-      "integrity": "sha384-hwpW/7ry14fN4TL7h/5DJFGPeRJHLqNhUtrJw93oZFcSgDVkj1WnZQZjHh3LkgKE",
-      "bytes": 141188
+      "path": "releases/03350106b164fdf7/app.js",
+      "integrity": "sha384-79m7k7ugNKJt/AgNWqwAhYmKFGXiy79SaTzk2kUxEc9Ff7TLHM/RM+1qhXpzy841",
+      "bytes": 139765
     },
     "highlights": {
       "name": "highlights",
-      "path": "releases/d10466c220e57574/highlights.js",
-      "integrity": "sha384-cX+w1uOLarE/KW7Ung6iMb/us9Czq7KIaCaWhz7jYkNTvn/a0UPQDv68GJi6MHBz",
-      "bytes": 9504
+      "path": "releases/03350106b164fdf7/highlights.js",
+      "integrity": "sha384-hN+ej0SaE+VzFrcICWc03PuWRzJ+wcAh9h2V+P4/XdRP2DCQIpX1yLnnoCyW5LEZ",
+      "bytes": 9554
     }
   }
 }

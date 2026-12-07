@@ -1,0 +1,25 @@
+{
+  "schemaVersion": "dbr-static-release/v1",
+  "loaderVersion": 1,
+  "releaseId": "fc8f0d2df140fa90",
+  "assets": {
+    "styles": {
+      "name": "styles",
+      "path": "releases/fc8f0d2df140fa90/styles.css",
+      "integrity": "sha384-xiIiw0e0PkiDJAs8PMBdGWKGWEDOfLCanvoHTFz8xN6Zvdjkbm5xplVnjVu0dP+z",
+      "bytes": 28551
+    },
+    "core": {
+      "name": "core",
+      "path": "releases/fc8f0d2df140fa90/app.js",
+      "integrity": "sha384-M97zpIm4RWoV2JfETP8PdrHWJlfVlNa4a/rHwUZ6htrnaOi54+8UhIM+F/tFQkfr",
+      "bytes": 140310
+    },
+    "highlights": {
+      "name": "highlights",
+      "path": "releases/fc8f0d2df140fa90/highlights.js",
+      "integrity": "sha384-hN+ej0SaE+VzFrcICWc03PuWRzJ+wcAh9h2V+P4/XdRP2DCQIpX1yLnnoCyW5LEZ",
+      "bytes": 9554
+    }
+  }
+}

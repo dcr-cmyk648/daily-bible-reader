@@ -1,0 +1,22 @@
+{
+  "schemaVersion": "unselected-reader-canary/v1",
+  "id": "8aa78ca94aa54af7",
+  "frontendReleaseId": "fc8f0d2df140fa90",
+  "builtPwaReleaseId": "e9d6093b28c0552b",
+  "url": "https://dcr-cmyk648.github.io/daily-bible-reader/web/pwa-canary/canaries/8aa78ca94aa54af7/",
+  "installedPhoneAcceptance": "pending",
+  "productionHashes": {
+    "web/release.json": "d07b72b8a62af2344ecb876b4fb11278d68b0fb3493a0abdfd6cb061fffa05bf",
+    "web/releases/60f81495df072874/styles.css": "2398f59f63d5782ce10f98b8c4ed49de1bd1ac0869f89baae19d4ee44b210e3a",
+    "web/releases/60f81495df072874/app.js": "7e76cfd80b0c3c9b83dacf461cd2d96d1d01a28f2276debbe2857e0085f4555b",
+    "web/releases/60f81495df072874/highlights.js": "e9a584b0d8c65607cb675d473700ff1b281174f62ac56cb74ffd73875a75967b",
+    "web/pwa-canary/index.html": "fb8230d7991124b73ed8da7e82392d3a56c8381bf5f50506a2d2918880871824",
+    "web/pwa-canary/config.json": "4716cc1161942cf937244acaafabb5ea9a0219d796a9783b0f5cc54edd3fe67b",
+    "web/pwa-canary/manifest.webmanifest": "58583877c600ccdf12e3ccf993d5e88e6a321edd329321e7057a187b966dcccc",
+    "web/pwa-canary/service-worker.js": "0ad33aa88cc44e3fe1abf70ec801e7cbbb300a39f1adfff29e081a2871b5f7f0",
+    "web/pwa-canary/assets/apple-touch-icon-180.png": "f6503479c46d15c5b2642c50b70535eb088ae2ae6e81bc090f67965f8d481653",
+    "web/pwa-canary/assets/bible-reader-icon-192.png": "9ef4b42cffd64cdda65685e9aec0e359c2f5737ee9e9b4bdc2c1edc57070c05d",
+    "web/pwa-canary/assets/bible-reader-icon-512.png": "27e71124a81df13cc26d12d6588397d1753a2e509d3f1ef96009392a8b4d0be1",
+    "web/pwa-canary/assets/pwa-client.eedcf6a7a20ec2c6.js": "1c0ace44d33d61fd11738c9865ef151a6cd86da50b0c4634f212af2eba6575dd"
+  }
+}

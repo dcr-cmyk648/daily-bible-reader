@@ -21,6 +21,8 @@ function harness({cached = true, error = fault("CONTENT_INVALID")} = {}) {
     set textContent(value) { this._text = String(value); this.children = []; }
     replaceChildren(...children) { this._text = ""; this.children = children; }
     appendChild(child) { this.children.push(child); return child; }
+    insertBefore(child, sibling) { this.children.splice(this.children.indexOf(sibling), 0, child); return child; }
+    removeChild(child) { this.children.splice(this.children.indexOf(child), 1); return child; }
     append(...children) { this.children.push(...children); }
     setAttribute(key, value) { this[key] = value; }
     removeAttribute(key) { delete this[key]; }

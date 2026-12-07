@@ -4249,6 +4249,7 @@
     state.currentVerseCommentary = null;
     state.currentHenrySourceLink = null;
     root.clearTimeout(draftSaveTimer);
+    commentComposerEdited = false;
     element("commentBody").value = "";
     element("commentList").replaceChildren();
     clearReadingStudyDisplay();
@@ -4632,13 +4633,15 @@
     }
   }
 
+  let commentComposerEdited = false;
+
   async function loadDraft(readingId, context) {
     const draftKey = `comment:${readingId}`;
     const record = await state.store.get("commentDrafts", draftKey);
-    if (!readingViewIsCurrent(context)) return;
+    if (!readingViewIsCurrent(context) || commentComposerEdited) return;
     const body = normalizedDraftBody(record);
     if (record && typeof record.body !== "string") await state.store.delete("commentDrafts", draftKey);
-    if (!readingViewIsCurrent(context)) return;
+    if (!readingViewIsCurrent(context) || commentComposerEdited) return;
     element("commentBody").value = body;
   }
 
@@ -4648,6 +4651,7 @@
 
   let draftSaveTimer = null;
   function scheduleDraftSave() {
+    commentComposerEdited = true;
     root.clearTimeout(draftSaveTimer);
     const context = captureReadingView(state.currentEntry && state.currentEntry.readingId);
     const body = element("commentBody").value;
@@ -4673,6 +4677,7 @@
     const card = root.document.createElement("article");
     card.className = "comment-card";
     card.dataset.pending = pending ? "true" : "false";
+    if (!pending) card.dataset.commentId = comment.commentId;
     const meta = root.document.createElement("div");
     meta.className = "comment-meta";
     const author = root.document.createElement("strong");
@@ -4728,12 +4733,15 @@
         return;
       }
       save.disabled = true;
-      await editComment(comment, revised);
+      await editComment(comment, revised, card);
     });
     const cancel = root.document.createElement("button");
     cancel.type = "button";
     cancel.textContent = "Cancel";
-    cancel.addEventListener("click", cancelCommentAction);
+    cancel.addEventListener("click", () => {
+      delete card.dataset.editing;
+      cancelCommentAction();
+    });
     actions.replaceChildren(save, cancel);
     card.dataset.editing = "true";
     editor.focus();
@@ -4761,10 +4769,25 @@
 
   async function renderComments(pendingItems) {
     const list = element("commentList");
-    list.replaceChildren();
+    const editors = new Map();
+    for (const card of [...list.children]) {
+      if (card.dataset.editing === "true") editors.set(card.dataset.commentId, card);
+      else list.removeChild(card);
+    }
+    // Disconnecting an active textarea loses its selection and dismisses the iOS keyboard.
+    const cards = [];
+    for (const comment of state.comments) {
+      const editingCard = editors.get(comment.commentId);
+      if (editingCard) {
+        for (const card of cards) list.insertBefore(card, editingCard);
+        cards.length = 0;
+      } else {
+        cards.push(commentCard(comment, false));
+      }
+    }
+    for (const card of cards) list.appendChild(card);
     const pending = compactOutbox(pendingItems || []);
-    state.comments.forEach((comment) => list.appendChild(commentCard(comment, false)));
-    pending.forEach((comment) => list.appendChild(commentCard(comment, true)));
+    for (const comment of pending) list.appendChild(commentCard(comment, true));
   }
 
   async function replaceCommentSnapshots(readingId, comments) {
@@ -4894,23 +4917,23 @@
     await flushOutbox();
   }
 
-  async function editComment(comment, revised) {
+  async function editComment(comment, revised, card) {
     const normalized = String(revised || "").trim();
-    if (!normalized || normalized === comment.body) {
-      await refreshComments();
-      return;
+    const changed = normalized && normalized !== comment.body;
+    if (changed) {
+      await queueComment({
+        clientRequestId: createRequestId("comment-edit"),
+        eventType: "edit",
+        planVersion: comment.planVersion,
+        readingId: comment.readingId,
+        commentId: comment.commentId,
+        body: normalized,
+        baseRevision: comment.revision
+      });
     }
-    await queueComment({
-      clientRequestId: createRequestId("comment-edit"),
-      eventType: "edit",
-      planVersion: comment.planVersion,
-      readingId: comment.readingId,
-      commentId: comment.commentId,
-      body: normalized,
-      baseRevision: comment.revision
-    });
+    delete card.dataset.editing;
     await refreshComments();
-    await flushOutbox();
+    if (changed) await flushOutbox();
   }
 
   async function deleteComment(comment) {
@@ -5071,7 +5094,7 @@
     resetScriptureMemory();
     state.completionByReadingId = new Map();
     state.completedReadingIds = new Set();
-    await renderComments([]);
+    element("commentList").replaceChildren();
     notifyHighlightEnhancer();
     await updateCacheInspector();
     renderCalendar();

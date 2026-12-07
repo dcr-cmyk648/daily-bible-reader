@@ -1,3 +1,11 @@
+## 2026-12-07 — Discussion typing repaired
+
+Discussion’s new-comment box preserves input while a saved draft loads, and background discussion refresh keeps an open inline editor attached with its focus and text intact. Both races originated in `a0d514a` and reproduced on the releases before and after the status changes. The focused 390×844 WebKit regression covers the reader code, new-comment box, inline editor, status refresh, tap-out, and local fixture edit save and cancel. The established saved-reading layout regression measured zero layout shift.
+
+Canary `8aa78ca94aa54af7` shipped in `15c3bfd`. Local checks, GitHub CI `47825760541`, Pages `47825759793`, 21 exact HTTPS byte/MIME checks, and the authenticated WebKit smoke passed. Commit `31445c2` selected frontend `fc8f0d2df140fa90` and PWA `e9d6093b28c0552b` at 09:30:24 Eastern. Local checks, GitHub CI `47842698378`, Pages `47842696890`, 13 exact HTTPS byte/MIME checks, and the authenticated main WebKit smoke passed. The authenticated smokes saved, reopened, and cleared a test draft in the browser with shared write requests blocked. Keyboard testing used iPhone touch emulation in WebKit.
+
+The immediate rollback pair is frontend `60f81495df072874` and PWA `eedcf6a7a20ec2c6`. Apps Script v23 is the existing fallback. Private receipts are in `private-content/automation/staging/claude-manager-2026-12-07/`.
+
 ## 2026-12-04 — Preparation status counts Henry for chapters only
 
 The readiness panel treats a prepared book introduction as complete when its devotional material is present. A Henry overview or a full-commentary link is optional for that count. A missing devotional overview or a missing chapter verse layer still creates a gap. The publisher selected frontend `60f81495df072874` and PWA `eedcf6a7a20ec2c6` for this status-only release. The prior icon release is rollback frontend `03350106b164fdf7` and PWA `8563f49d9515ff35`.

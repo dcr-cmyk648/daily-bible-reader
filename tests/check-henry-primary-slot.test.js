@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { checkPrimarySlot } from '../scripts/check-henry-primary-slot.mjs';
+import { checkPrimarySlot, primarySchedulerPath } from '../scripts/check-henry-primary-slot.mjs';
 
 const time = value => Date.parse(`2026-11-24T${value}Z`);
 const definition = {
@@ -30,9 +30,15 @@ test('a missed wake requires the scheduler to have moved past the primary slot',
 });
 
 test('approval denial, unresolved activation, or a changed schedule stops catch-up', () => {
-  for (const gate of ['approval_denied', 'activation_pending', undefined]) {
+  for (const gate of ['approval_denied', 'activation_pending', 'blocked', undefined]) {
     assert.equal(check({ gate }), 'primary_gate_unverified');
   }
   assert.equal(check({ definition: { ...definition, status: 'PAUSED' } }), 'primary_gate_unverified');
   assert.equal(check({ definition: { ...definition, rrule: 'FREQ=DAILY' } }), 'primary_gate_unverified');
+});
+
+test('the installed desktop check reads the active scheduler database', () => {
+  assert.equal(primarySchedulerPath(['--desktop']), 'sqlite/codex.db');
+  assert.equal(primarySchedulerPath([]), 'sqlite/codex-dev.db');
+  assert.throws(() => primarySchedulerPath(['unrecognized']), /HENRY_PRIMARY_SLOT_ARGUMENTS_INVALID/);
 });

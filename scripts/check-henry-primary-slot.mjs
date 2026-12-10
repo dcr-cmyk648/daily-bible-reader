@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
+import { latestAuthorGate } from './check-henry-author-gates.mjs';
 
 const primary = 'backfill-daily-bible-reader-henry';
 const schedule = 'FREQ=DAILY;BYHOUR=1,4;BYMINUTE=5;BYSECOND=0';
@@ -49,19 +50,22 @@ export function checkPrimarySlot({ now, definition, runs, gate, hasLaunchEvidenc
   return 'primary_launch_not_excluded';
 }
 
-function inspectPrimarySlot(now) {
+export function primarySchedulerPath(args) {
+  if (args.length === 0) return 'sqlite/codex-dev.db';
+  if (args.length === 1 && args[0] === '--desktop') return 'sqlite/codex.db';
+  throw new Error('HENRY_PRIMARY_SLOT_ARGUMENTS_INVALID');
+}
+
+function inspectPrimarySlot(now, schedulerPath) {
   const root = path.join(homedir(), '.codex');
   const open = file => new DatabaseSync(path.join(root, file), { readOnly: true });
-  const scheduler = open('sqlite/codex-dev.db');
+  const scheduler = open(schedulerPath);
   try {
     const definition = scheduler.prepare('SELECT status, rrule, last_run_at, next_run_at FROM automations WHERE id = ?').get(primary);
     const runs = scheduler.prepare('SELECT thread_id, status, created_at FROM automation_runs WHERE automation_id = ? AND created_at >= ?')
       .all(primary, now - 8 * 60 * 60 * 1000);
     const memory = readFileSync(path.join(root, 'automations', primary, 'memory.md'), 'utf8');
-    const gates = [...memory.matchAll(/^HENRY_AUTHOR_GATE (\S+) (activation_pending|approval_denied|verified)\r?$/gm)]
-      .map(([, at, state]) => ({ at: Date.parse(at), state }))
-      .filter(({ at }) => Number.isFinite(at) && at <= now).sort((a, b) => a.at - b.at);
-    return checkPrimarySlot({ now, definition, runs, gate: gates.at(-1)?.state, hasLaunchEvidence(id, date) {
+    return checkPrimarySlot({ now, definition, runs, gate: latestAuthorGate(memory, now), hasLaunchEvidence(id, date) {
       if (!/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/.test(id)) return true;
       const threads = open('state_5.sqlite');
       try {
@@ -82,7 +86,7 @@ function inspectPrimarySlot(now) {
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   try {
-    console.log(JSON.stringify({ state: inspectPrimarySlot(Date.now()) }));
+    console.log(JSON.stringify({ state: inspectPrimarySlot(Date.now(), primarySchedulerPath(process.argv.slice(2))) }));
   } catch (error) {
     console.log(JSON.stringify({ state: 'primary_evidence_unavailable', code: error.code ?? error.name }));
     process.exitCode = 1;

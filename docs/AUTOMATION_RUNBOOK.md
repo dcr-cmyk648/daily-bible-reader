@@ -113,9 +113,11 @@ Native replacement: the quarter-hour Spark automation runs `npm run mhc:native:p
 
 ### Henry author gate health
 
-Record a manager-gate outcome in the author automation's `memory.md` as `HENRY_AUTHOR_GATE <UTC ISO-8601 time> <activation_pending|approval_denied|verified>`. Use `activation_pending` when missing activation evidence prevents ordinary authoring and `approval_denied` when an unresolved automatic review denial prevents it. Keep the exact reason in the run record. Use `verified` when activation evidence and any applicable automatic review have cleared that gate.
+Before dispatch, use the installed `check-henry-author-gates.mjs --check-binding` with the qualified receipt path, its exact file checksum, and the pinned executable. This check reads local bytes only. An executable replacement raises `V2_TRANSPORT_PREFLIGHT_RECEIPT_INVALID` and requires qualification through the normal installed path. Continue to supply both receipt bindings to the author launcher and submit its exact command through normal automatic approval review.
 
-The existing manager heartbeat runs `node scripts/check-henry-author-gates.mjs` before its quiet exit. An unresolved deferral older than 24 hours produces `STATUS FOR USER` and keeps the issue with the manager until it clears. The check reads local run records and never selects a reading, dispatches a worker, or publishes content.
+Keep the completed shell result with its exit code and output. Run `check-henry-author-gates.mjs --record henry_primary|henry_recovery <terminal-result.json>` to record the actual author outcome and produce a lane heartbeat receipt. Use that receipt with the existing status candidate, fresh manifest comparison, manifest-only update, and exact authenticated readback. A durable handoff is `success`, a completed empty queue is `no_op`, and a named gate failure is `blocked`. The command approval and activation checks alone do not establish a successful author run.
+
+The author gate history keeps `HENRY_AUTHOR_GATE <UTC ISO-8601 time> <activation_pending|approval_denied|verified|blocked CODE>` in the lane's `memory.md`. Use `approval_denied` only for a real automatic review denial and retain its exact reason. The existing manager wake checks the binary binding and alerts immediately on named unresolved technical failures. The 24-hour threshold still applies to activation and approval deferrals. On the installed desktop, the fallback's missed-primary check reads the active desktop scheduler and treats a named unresolved gate as ineligible for catch-up.
 
 ## 6. One-reading protocol refresh backfill
 

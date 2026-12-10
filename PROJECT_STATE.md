@@ -1,3 +1,16 @@
+## 2026-12-10 — Henry author recovered and the seven-day buffer verified
+
+The qualified Codex CLI 0.170.0 successfully authored the December 7 morning catch-up. Windows created the replacement CLI 0.174.0 files at the same path at 17:36 Eastern that day. Their December 3 modification dates predate installation. The executable SHA-256 and version changed while the receipt bytes stayed exact. That caused the December 9–10 `V2_TRANSPORT_PREFLIGHT_RECEIPT_INVALID` failures before reading selection.
+
+The December 9 Luna fallback ran in the restricted Windows shell and received `MHC_NATIVE_CHILD_SPAWN_FAILED` with `EPERM` at the nested Node launch. The same read-only status check reproduced the failure under restrictions and passed through normal scoped approval. Scheduled and native execution records showed no dispatch for that wake. The installed availability preflight qualified 0.174.0 for both configured models through the existing ChatGPT login. The supervised author then handed off Job 5, Job 6, and Matthew 21 in order.
+
+Independent source review compared 103 verse records and accepted seven bounded v2 packet repairs and 57 replacement blurbs. Each approved layer passed all six pinned offline publication checks after `mhc:sync-latest`. The December 10 work order authorized publication after 09:30 Eastern as a one-time exception to the ordinary 06:30 cutoff. Immutable metadata and the manifest passed exact Drive readback for each reading. Authenticated v34 single and batch payloads matched the approved content and sources. The native ledger reconciled all three readings as published.
+
+The author lane had kept its October success in the manifest. The gate checker accepted only three legacy markers, and the December 10 activation verification cleared the earlier mislabeled deferral. Both author schedules now check the executable binding before dispatch and record the actual terminal outcome for the lane heartbeat. The manager alerts immediately on named technical failures. Renewals use the installed qualification path. The fallback's missed-primary check uses the active desktop scheduler and respects named blockers. The 24 focused checks passed. The full repository check passed with 1,294 tests and five skips. Existing Pages builds verified against the source.
+
+The exact Drive heartbeat and authenticated v34 lane readback show the supervised primary success, review success and seven complete future days, with all 132 reading pointers preserved. Strict December 10–17 health verified eight devotionals and eight Henry layers. The active desktop scheduler read back all five schedules and the exact updated author and manager prompts. The next scheduled primary wake is December 11 around 01:05 Eastern. Private evidence is in `private-content/automation/staging/claude-manager-2026-12-10/`.
+
+
 ## 2026-12-07 — Preparation catch-up restored the seven-day buffer
 
 The Codex desktop app stopped running after the December 4 wakes, and the December 5–7 runs lapsed. After the December 7 relaunch, the active scheduler had future wake times and no delayed content run or held writer lease. Authenticated health showed that the December 7 Job introduction and four future days were prepared. The selected reader showed the stale December 4 heartbeat and a preparation warning.

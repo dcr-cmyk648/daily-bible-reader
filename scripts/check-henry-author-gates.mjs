@@ -14,6 +14,9 @@ const marker = /^HENRY_AUTHOR_GATE (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1
 const failureCode = /^[A-Z][A-Z0-9_]{0,79}$/;
 const sha256 = /^[a-f0-9]{64}$/;
 const bindingFailure = 'V2_TRANSPORT_PREFLIGHT_RECEIPT_INVALID';
+const priorInstructions = 'The following earlier instructions retain their unchanged safety, ownership and scope rules.';
+const dispatchCommand = /^& '[^']+' '(?<launcher>[^']+)' 'author-run' '--lane' '(?<lane>spark|luna)' '--max-readings' '\d+' '--codex-executable' '(?<executable>[^']+)' '--preflight-receipt' '(?<id>[a-f0-9]{64})' '--preflight-receipt-sha256' '(?<hash>[a-f0-9]{64})'$/;
+const bindingCommand = /^& '[^']+' '[^']+' '--check-binding' '(?<receipt>[^']+)' '(?<hash>[a-f0-9]{64})' '(?<executable>[^']+)'$/;
 const noWork = new Set(['forward_drain_complete', 'no_eligible_reading', 'awaiting_primary']);
 
 function gateEvents(memory, now) {
@@ -87,13 +90,67 @@ export async function authorBindingError({ receiptPath, receiptSha256, executabl
   }
 }
 
+const sameAbsolutePath = (actual, expected) => path.isAbsolute(actual) && path.resolve(actual) === path.resolve(expected);
+
+function promptBinding(prompt, expectedLanes, runtimeRoot, executable) {
+  const allLines = prompt?.split(/\r?\n/) ?? [];
+  const boundary = allLines.findIndex(line => line.startsWith(priorInstructions));
+  if (boundary < 0) return null;
+  // Only the current commands are authoritative. The preserved instructions
+  // below this boundary can still contain earlier qualification receipts.
+  const lines = allLines.slice(0, boundary);
+  const dispatches = lines.filter(line => /^& .* (?:'author-run'|author-run)(?: |$)/.test(line))
+    .map(line => line.match(dispatchCommand)?.groups);
+  const guards = lines.filter(line => /^& .* (?:'--check-binding'|--check-binding)(?: |$)/.test(line));
+  const guard = guards.length === 1 && guards[0].match(bindingCommand)?.groups;
+  const first = dispatches[0];
+  if (!first || !guard || dispatches.length !== expectedLanes.length) return null;
+  const launcher = path.join(runtimeRoot, 'launcher.mjs');
+  const receiptPath = path.join(runtimeRoot, 'author-preflight', 'receipts', first.id + '.json');
+  if (!dispatches.every((command, index) => command?.lane === expectedLanes[index] &&
+      command.id === first.id && command.hash === first.hash &&
+      sameAbsolutePath(command.launcher, launcher) && sameAbsolutePath(command.executable, executable)) ||
+      !sameAbsolutePath(guard.receipt, receiptPath) || guard.hash !== first.hash ||
+      !sameAbsolutePath(guard.executable, executable)) return null;
+  return { receiptPath, receiptSha256: first.hash, executable };
+}
+
+export async function currentAuthorBindingError({ schedulerPath, runtimeRoot, executable }) {
+  try {
+    if (!path.isAbsolute(runtimeRoot) || !path.isAbsolute(executable)) return bindingFailure;
+    const { DatabaseSync } = await import('node:sqlite');
+    const scheduler = new DatabaseSync(schedulerPath, { readOnly: true });
+    const ids = Object.values(authors).map(([, id]) => id);
+    let prompts;
+    try {
+      prompts = new Map(scheduler.prepare('SELECT id, prompt FROM automations WHERE id IN (?, ?)')
+        .all(...ids).map(({ id, prompt }) => [id, prompt]));
+    } finally {
+      scheduler.close();
+    }
+    const [primary, fallback] = ids.map((id, index) =>
+      promptBinding(prompts.get(id), index === 0 ? ['spark'] : ['spark', 'luna'], runtimeRoot, executable));
+    if (!primary || !fallback || primary.receiptPath !== fallback.receiptPath ||
+        primary.receiptSha256 !== fallback.receiptSha256) return bindingFailure;
+    return authorBindingError(primary);
+  } catch {
+    return bindingFailure;
+  }
+}
+
 async function main() {
   const now = Date.now();
   const automationRoot = path.join(homedir(), '.codex', 'automations');
   const args = process.argv.slice(2);
-  if (args[0] === '--check-binding' && args.length === 4) {
-    const [, receiptPath, receiptSha256, executable] = args;
-    const code = await authorBindingError({ receiptPath, receiptSha256, executable });
+  const pinnedBinding = args[0] === '--check-binding' && args.length === 4;
+  const currentBinding = args[0] === '--check-current-binding' && args.length === 3;
+  if (pinnedBinding || currentBinding) {
+    const [, first, second, third] = args;
+    const code = pinnedBinding ? await authorBindingError({
+      receiptPath: first, receiptSha256: second, executable: third
+    }) : await currentAuthorBindingError({
+      schedulerPath: path.join(homedir(), '.codex', 'sqlite', 'codex.db'), runtimeRoot: first, executable: second
+    });
     console.log(JSON.stringify({ schemaVersion: 'henry-author-binding-check/v1', state: code ? 'blocked' : 'available', code }));
     if (code) {
       console.error(`STATUS FOR USER: Henry author transport qualification needs attention (${code}).`);

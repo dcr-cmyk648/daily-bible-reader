@@ -119,6 +119,8 @@ Keep the completed shell result with its exit code and output. Run `check-henry-
 
 The author gate history keeps `HENRY_AUTHOR_GATE <UTC ISO-8601 time> <activation_pending|approval_denied|verified|blocked CODE>` in the lane's `memory.md`. Use `approval_denied` only for a real automatic review denial and retain its exact reason. The existing manager wake checks the binary binding and alerts immediately on named unresolved technical failures. The 24-hour threshold still applies to activation and approval deferrals. On the installed desktop, the fallback's missed-primary check reads the active desktop scheduler and treats a named unresolved gate as ineligible for catch-up.
 
+The manager runs `check-henry-author-gates.mjs --check-current-binding <runtime-root> <pinned-executable>` against the read-only desktop scheduler database. Both current author prompts must name the same receipt in their binding and launch commands, including the fallback's primary catch-up command. Missing, conflicting, or stale pins raise `V2_TRANSPORT_PREFLIGHT_RECEIPT_INVALID`. When the CLI is requalified, update the receipt references in the two author prompts and verify the manager check using the same command.
+
 ## 6. One-reading protocol refresh backfill
 
 The daily T+7 task may run this lane after its own horizon is ready; it does not wait for or inspect the independent Henry lane:

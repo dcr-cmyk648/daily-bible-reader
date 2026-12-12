@@ -1,8 +1,9 @@
 const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
-const { mkdtemp, rm, writeFile } = require('node:fs/promises');
+const { mkdir, mkdtemp, rm, writeFile } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
+const { DatabaseSync } = require('node:sqlite');
 const test = require('node:test');
 
 const modulePromise = import('../scripts/check-henry-author-gates.mjs');
@@ -98,6 +99,70 @@ test('an executable replacement invalidates its old receipt without starting the
   await writeFile(executable, earlier);
   await writeFile(receiptPath, receipt + '\n');
   assert.equal(await authorBindingError(input), 'V2_TRANSPORT_PREFLIGHT_RECEIPT_INVALID');
+});
+
+test('the manager follows agreeing scheduler prompts through a receipt rotation', async t => {
+  const { currentAuthorBindingError } = await modulePromise;
+  const runtimeRoot = await mkdtemp(path.join(tmpdir(), 'henry-scheduled-binding-'));
+  const executable = path.join(runtimeRoot, 'fabricated-codex.exe');
+  const schedulerPath = path.join(runtimeRoot, 'scheduler.db');
+  const receiptRoot = path.join(runtimeRoot, 'author-preflight', 'receipts');
+  await mkdir(receiptRoot, { recursive: true });
+  const db = new DatabaseSync(schedulerPath);
+  t.after(async () => {
+    db.close();
+    await rm(runtimeRoot, { recursive: true, force: true });
+  });
+  db.exec('CREATE TABLE automations (id TEXT PRIMARY KEY, prompt TEXT NOT NULL)');
+  const setPrompt = db.prepare('INSERT OR REPLACE INTO automations (id, prompt) VALUES (?, ?)');
+  const primary = 'backfill-daily-bible-reader-henry';
+  const fallback = 'backfill-daily-bible-reader-henry-luna-fallback';
+  const launcher = path.join(runtimeRoot, 'launcher.mjs');
+  const hash = bytes => createHash('sha256').update(bytes).digest('hex');
+  const failure = 'V2_TRANSPORT_PREFLIGHT_RECEIPT_INVALID';
+  const check = () => currentAuthorBindingError({ schedulerPath, runtimeRoot, executable });
+  async function qualify(bytes, id) {
+    await writeFile(executable, bytes);
+    const receipt = JSON.stringify({
+      schema_version: 'mhc-author-preflight/v1', state: 'available', codexExecutable: executable,
+      billingRoute: 'existing ChatGPT login; no API-key fallback', executableSha256: hash(bytes)
+    });
+    const file = path.join(receiptRoot, id + '.json');
+    await writeFile(file, receipt);
+    return { id, file, hash: hash(receipt) };
+  }
+  const dispatch = (lane, receipt) =>
+    `& 'node.exe' '${launcher}' 'author-run' '--lane' '${lane}' '--max-readings' '3' ` +
+    `'--codex-executable' '${executable}' '--preflight-receipt' '${receipt.id}' '--preflight-receipt-sha256' '${receipt.hash}'`;
+  const guard = receipt =>
+    `& 'node.exe' 'check-henry-author-gates.mjs' '--check-binding' '${receipt.file}' '${receipt.hash}' '${executable}'`;
+  const archive = 'The following earlier instructions retain their unchanged safety, ownership and scope rules.';
+  const earlier = await qualify('FABRICATED CLI 1', 'a'.repeat(64));
+  const primaryPrompt = (receipt, checkReceipt = receipt) => [
+    guard(checkReceipt), dispatch('spark', receipt), archive, dispatch('spark', earlier)
+  ].join('\r\n');
+  const fallbackPrompt = (receipt, catchupReceipt = receipt) => [
+    dispatch('spark', catchupReceipt), guard(receipt), dispatch('luna', receipt), archive
+  ].join('\n');
+
+  setPrompt.run(primary, primaryPrompt(earlier));
+  assert.equal(await check(), failure);
+  setPrompt.run(fallback, fallbackPrompt(earlier));
+  assert.equal(await check(), null);
+
+  const fresh = await qualify('FABRICATED CLI 2', 'b'.repeat(64));
+  assert.equal(await check(), failure);
+  setPrompt.run(primary, primaryPrompt(fresh));
+  assert.equal(await check(), failure);
+  setPrompt.run(fallback, fallbackPrompt(fresh, earlier));
+  assert.equal(await check(), failure);
+  setPrompt.run(fallback, fallbackPrompt(fresh));
+  assert.equal(await check(), null);
+
+  setPrompt.run(primary, primaryPrompt(fresh, earlier));
+  assert.equal(await check(), failure);
+  setPrompt.run(primary, primaryPrompt(fresh).replace(dispatch('spark', fresh), 'Malformed launch'));
+  assert.equal(await check(), failure);
 });
 
 test('a terminal receipt failure replaces the previous success in the reader heartbeat', async () => {

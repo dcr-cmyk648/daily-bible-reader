@@ -1,3 +1,9 @@
+## 2026-12-11 — Manager monitor follows the scheduled Henry receipt
+
+Codex CLI 0.177.3 changed both the version and executable digest bound to the December 10 qualification. The installed ChatGPT-only preflight qualified both author models, and both author schedules passed their read-only binding checks using the new receipt. All five schedules read back ACTIVE.
+
+The manager monitor reads both saved author prompts from the desktop scheduler. It requires their binding, launch and fallback catch-up commands to agree before checking the receipt and pinned executable. A regression test covers executable replacement, receipt rotation, stale and conflicting pins, and malformed commands.
+
 ## 2026-12-10 — Henry author recovered and the seven-day buffer verified
 
 The qualified Codex CLI 0.170.0 successfully authored the December 7 morning catch-up. Windows created the replacement CLI 0.174.0 files at the same path at 17:36 Eastern that day. Their December 3 modification dates predate installation. The executable SHA-256 and version changed while the receipt bytes stayed exact. That caused the December 9–10 `V2_TRANSPORT_PREFLIGHT_RECEIPT_INVALID` failures before reading selection.

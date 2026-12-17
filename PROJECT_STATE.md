@@ -1,3 +1,17 @@
+## 2026-12-17 — Shared daily normalization verifier
+
+The daily verifier binds the current work order, primary review, validation bundle,
+candidate plan and published inputs by exact bytes. It checks the pinned production
+builder's Git blob and SHA-256 in-process, then compares the complete commentary and
+sources to an independent reconstruction. Admission recomputes the diagnostic.
+Authenticated single and batch readbacks must each exactly match the admitted payload.
+
+Fabricated regressions cover exact Job 10 and Job 11 chapter references, the
+book introduction's absent-to-null normalization, and rejection of stale or
+altered inputs. The archived reviewed Job 10 and Job 11 replays each yielded
+zero differences. Daily runtime qualification and saved-prompt activation are
+separate delivery gates and remain pending.
+
 ## 2026-12-17 — December 24 Job 11 devotional published
 
 The manager follow-up derived a Job 11 diagnostic from its exact reviewed files. The independent Markdown, Job 11:7 selection, and four cited source records matched the full production payload with zero differences. The previous diagnostic and denial were preserved. After 09:30 Eastern, normal approval admitted manifest promotion using the five versioned files that had already been uploaded and matched exact Drive readback. All 138 earlier reading pointers and restricted sharing were preserved.

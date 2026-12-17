@@ -1,3 +1,11 @@
+## 2026-12-17 — December 24 Job 11 devotional published
+
+The manager follow-up derived a Job 11 diagnostic from its exact reviewed files. The independent Markdown, Job 11:7 selection, and four cited source records matched the full production payload with zero differences. The previous diagnostic and denial were preserved. After 09:30 Eastern, normal approval admitted manifest promotion using the five versioned files that had already been uploaded and matched exact Drive readback. All 138 earlier reading pointers and restricted sharing were preserved.
+
+The promoted manifest matched exact Drive bytes. Authenticated v34 single and batch payloads matched the complete reviewed study and its sources. The fresh daily heartbeat passed exact Drive and authenticated v34 readback. The December 17–24 window has eight devotionals and seven complete Henry layers. Job 11 retains the verified chapter link and awaits the scheduled Henry author and reviewer.
+
+The daily lane currently generates a private comparator in each staging run. A durable change should qualify one reading-bound verifier in the pinned daily workspace, with chapter, book-introduction and stale-diagnostic fixtures. Private evidence is in `private-content/automation/staging/claude-manager-2026-12-17/job11-follow-up/`.
+
 ## 2026-12-17 — Matthew 22 Henry incident resolved
 
 Matthew 22 for December 22 reached independent review through the gated Luna fallback after the primary lane exhausted its candidates on December 15. Independent publication and authenticated v34 single and batch readbacks verified the complete Henry layer. The primary run on December 17 completed its forward drain with zero debt. The manager bound the original terminal, fallback, publication, and clean-drain evidence to a status-only resolution record. Exact private manifest readback preserved all 138 reading pointers and restricted sharing. The authenticated preparation panel now shows the Henry primary lane at no op and warns that one of eight studies is unavailable.

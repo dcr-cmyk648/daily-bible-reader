@@ -283,6 +283,45 @@ test("a daily no-op preserves another lane's blocker and both readers stay red w
   assert.equal(preparationStatusCandidate(migrated, {state: "running", resolveBlocker: true, heartbeat: {lane: "daily", lastOutcome: "success"}}).state, "running");
 });
 
+test("a clean Henry drain clears only its own exhausted reading after authenticated publication", async () => {
+  const [, {exhaustedHenryIncidentReading, preparationStatusCandidate}] = await modules;
+  const {input, horizon} = await scenario(10, 8, 8, "2026-10-10T05:00:00Z");
+  const now = "2026-10-10T17:00:00Z";
+  const lane = "henry_primary";
+  const readingId = horizon[4].readingId;
+  const blocked = preparationStatusCandidate(input.service, {state: "blocked", now,
+    summary: "FABRICATED candidate exhaustion", action: "FABRICATED await fallback",
+    heartbeat: {lane, lastOutcome: "blocked", lastErrorCode: "V2_CANDIDATE_EXHAUSTED", incidentReadingId: readingId}});
+  const published = {readingId, status: "ready", henryLayerStatus: "complete"};
+  const drain = {lane, lastOutcome: "no_op", lastErrorCode: "", cleanRun: true};
+  const tick = (previous, heartbeat, verifiedPublication) => preparationStatusCandidate(previous,
+    {state: "ready", now, heartbeat, verifiedPublication});
+  const reviewed = tick(blocked, {lane: "review", lastOutcome: "success"}, published);
+  assert.equal(reviewed.state, "blocked");
+  assert.equal(reviewed.lanes[lane].incidentReadingId, readingId);
+  assert.equal(exhaustedHenryIncidentReading(reviewed, drain), readingId);
+  assert.equal(core.preparationServiceStatus({preparationStatus: reviewed}, {authorId: "dustin"}).lanes[lane].incidentReadingId, undefined);
+  for (const proof of [undefined, {...published, readingId: horizon[3].readingId}, {...published, henryLayerStatus: "fallback"}]) {
+    assert.equal(tick(reviewed, drain, proof).lanes[lane].lastErrorCode, "V2_CANDIDATE_EXHAUSTED");
+  }
+  assert.equal(tick(reviewed, {...drain, cleanRun: false}, published).state, "blocked");
+  assert.equal(tick(reviewed, {lane, lastOutcome: "success"}, published).state, "blocked");
+  assert.equal(tick(reviewed, {...drain, lastOutcome: "success"}, published).state, "ready");
+  const cleared = tick(reviewed, drain, published);
+  assert.equal(cleared.state, "ready");
+  assert.doesNotMatch(cleared.summary, /candidate exhaustion/);
+  assert.equal(cleared.action, "");
+  assert.equal(cleared.hasUnresolvedLaneError, undefined);
+  assert.deepEqual(cleared.lanes[lane], {lastAttemptAt: now, lastOutcome: "no_op", lastErrorCode: ""});
+  const anotherBlock = preparationStatusCandidate(reviewed, {state: "blocked", now,
+    heartbeat: {lane: "daily", lastOutcome: "blocked", lastErrorCode: "FABRICATED_PUBLICATION_HOLD"}});
+  const stillBlocked = tick(anotherBlock, drain, published);
+  assert.equal(stillBlocked.state, "blocked");
+  assert.equal(stillBlocked.lanes.daily.lastErrorCode, "FABRICATED_PUBLICATION_HOLD");
+  assert.equal(stillBlocked.lanes[lane].lastErrorCode, "");
+  assert.doesNotMatch(stillBlocked.summary, /candidate exhaustion/);
+});
+
 test("the actual status CLI stages a no-op heartbeat without mutating the manifest or its content pointers", () => {
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), "dbr-fabricated-status-"));
   try {

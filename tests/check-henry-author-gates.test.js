@@ -183,3 +183,16 @@ test('a terminal receipt failure replaces the previous success in the reader hea
   assert.deepEqual(result.lanes.henry_primary, { lastAttemptAt: now, lastOutcome: 'blocked', lastErrorCode: code });
   assert.deepEqual(result.lanes.review, review);
 });
+test('terminal Henry receipts identify an exhausted reading and distinguish a clean drain from a wait', async () => {
+  const { authorRunReceipt } = await modulePromise;
+  const pipeline = 'mhc-evidence-author/v2';
+  const wrap = payload => authorRunReceipt('henry_primary', {exit_code: 0, output: JSON.stringify({pipeline, ...payload})});
+  const rejected = {state: 'fallback_pending', action: 'none', code: 'V2_CANDIDATE_EXHAUSTED', readingId: 'FABRICATED-READING'};
+  assert.equal(wrap({...rejected, readings: [rejected]}).incidentReadingId, rejected.readingId);
+  assert.equal(wrap({...rejected, readings: [{...rejected, readingId: 'FABRICATED-OTHER'}]}).incidentReadingId, undefined);
+  const drained = {state: 'forward_drain_complete', action: 'none', queue: {forwardDebtCount: 0, awaitingReviewCount: 0}};
+  assert.equal(wrap(drained).cleanRun, true);
+  assert.equal(wrap({...drained, state: 'no_eligible_reading'}).cleanRun, true);
+  assert.equal(wrap({...drained, queue: {...drained.queue, forwardDebtCount: 1}}).cleanRun, undefined);
+  assert.equal(wrap({...drained, state: 'awaiting_primary'}).cleanRun, undefined);
+});

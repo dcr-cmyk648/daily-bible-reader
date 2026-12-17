@@ -3,6 +3,21 @@ import {serviceBufferReport} from "./service-buffer.mjs";
 
 export const PREPARATION_LANES = ["daily", "henry_primary", "henry_recovery", "review"];
 const PUBLICATION_LANES = ["daily", "review"];
+const HENRY_LANES = ["henry_primary", "henry_recovery"];
+const CANDIDATE_EXHAUSTED = "V2_CANDIDATE_EXHAUSTED";
+const readingIdPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{2,159}$/;
+
+function validReadingId(value) {
+  return typeof value === "string" && readingIdPattern.test(value);
+}
+
+export function exhaustedHenryIncidentReading(previous, receipt) {
+  if (!receipt || !HENRY_LANES.includes(receipt.lane) || !["success", "no_op"].includes(receipt.lastOutcome) ||
+      receipt.lastErrorCode || receipt.cleanRun !== true) return;
+  const prior = previous?.lanes?.[receipt.lane];
+  if (prior?.lastOutcome === "blocked" && prior.lastErrorCode === CANDIDATE_EXHAUSTED &&
+      validReadingId(prior.incidentReadingId)) return prior.incidentReadingId;
+}
 
 function latestSuccess(now, ...dates) {
   return dates.filter(date => typeof date === "string" && date.length <= 40 &&
@@ -25,6 +40,7 @@ export function preparationStatusCandidate(previous, options = {}) {
     value[field] = text;
   }
   const receipt = options.heartbeat;
+  let resolvedIncident = false;
   if (receipt) {
     if (!PREPARATION_LANES.includes(receipt.lane) ||
         !["running", "success", "no_op", "blocked", "error"].includes(receipt.lastOutcome) ||
@@ -33,10 +49,21 @@ export function preparationStatusCandidate(previous, options = {}) {
     }
     value.lastRunAt = now;
     const priorLane = clean.lanes && clean.lanes[receipt.lane];
-    const preserveNoOpBlock = ["running", "no_op"].includes(receipt.lastOutcome) && priorLane && ["blocked", "error"].includes(priorLane.lastOutcome);
-    value.lanes = {...clean.lanes, [receipt.lane]: preserveNoOpBlock ? {...priorLane, lastAttemptAt: now} : {
+    const lastBlocked = priorLane && ["blocked", "error"].includes(priorLane.lastOutcome);
+    const exhausted = HENRY_LANES.includes(receipt.lane) && priorLane?.lastErrorCode === CANDIDATE_EXHAUSTED;
+    const incidentReadingId = exhaustedHenryIncidentReading(previous, receipt);
+    const named = options.verifiedPublication;
+    resolvedIncident = Boolean(incidentReadingId && named?.readingId === incidentReadingId &&
+      named.status === "ready" && named.henryLayerStatus === "complete");
+    const retainBlock = lastBlocked && (["running", "no_op"].includes(receipt.lastOutcome) ||
+      exhausted && receipt.lastOutcome === "success") && !resolvedIncident;
+    value.lanes = {...clean.lanes, [receipt.lane]: retainBlock ? {...priorLane, lastAttemptAt: now} : {
       lastAttemptAt: now, lastOutcome: receipt.lastOutcome, lastErrorCode: receipt.lastErrorCode || ""
     }};
+    if (resolvedIncident && clean.state === "blocked") {
+      value.summary = "The study behind the Henry author failure was published and the lane has recovered.";
+      value.action = "";
+    }
     if (receipt.buffer) value.buffer = receipt.buffer;
   }
   const unresolvedLanes = Object.values(value.lanes || {}).some(row => ["blocked", "error"].includes(row.lastOutcome));
@@ -44,8 +71,10 @@ export function preparationStatusCandidate(previous, options = {}) {
   if (legacyBlock || clean.blockerRequiresResolution) value.blockerRequiresResolution = !options.resolveBlocker;
   if (["running", "ready"].includes(state) && (unresolvedLanes || value.blockerRequiresResolution)) {
     value.state = clean.state === "approval_required" ? "approval_required" : "blocked";
-    value.summary = ["blocked", "approval_required"].includes(clean.state) && clean.summary || "A preparation lane has an unresolved failure.";
-    value.action = ["blocked", "approval_required"].includes(clean.state) && clean.action || "";
+    const keepPriorHeadline = ["blocked", "approval_required"].includes(clean.state) &&
+      (!resolvedIncident || value.blockerRequiresResolution || clean.state === "approval_required");
+    value.summary = keepPriorHeadline && clean.summary || "A preparation lane has an unresolved failure.";
+    value.action = keepPriorHeadline && clean.action || "";
   }
   const result = core.preparationServiceStatus({preparationStatus: value}, {authorId: "dustin"});
   if (receipt?.buffer && !result.buffer) throw new Error("PREPARATION_BUFFER_INVALID");
@@ -62,6 +91,12 @@ export function preparationStatusCandidate(previous, options = {}) {
     const lastSuccessAt = latestSuccess(now, previous?.lanes?.[lane]?.lastSuccessAt,
       success && receipt.lane === lane ? now : null);
     if (lastSuccessAt) row.lastSuccessAt = lastSuccessAt;
+    if (HENRY_LANES.includes(lane) && row.lastOutcome === "blocked" && row.lastErrorCode === CANDIDATE_EXHAUSTED) {
+      // The reader projection deliberately omits this private reconciliation field.
+      const updated = receipt?.lane === lane && receipt.lastOutcome === "blocked";
+      const readingId = updated ? receipt.incidentReadingId : previous?.lanes?.[lane]?.incidentReadingId;
+      if (validReadingId(readingId)) row.incidentReadingId = readingId;
+    }
   }
   const lastSuccessAt = latestSuccess(now, result.lastSuccessAt,
     ...PUBLICATION_LANES.map(lane => result.lanes?.[lane]?.lastSuccessAt), success ? now : null);

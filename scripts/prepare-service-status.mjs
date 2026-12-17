@@ -2,7 +2,7 @@
 // Produces a private candidate only. Publish with fresh pointer comparison and readback.
 import fs from "node:fs/promises";
 import path from "node:path";
-import {preparationStatusAfterPublication, preparationStatusCandidate} from "./lib/preparation-status.mjs";
+import {exhaustedHenryIncidentReading, preparationStatusAfterPublication, preparationStatusCandidate} from "./lib/preparation-status.mjs";
 import {liveHealthCredentialsFromStores, verifyLiveHorizon, verifyLiveReading} from "./lib/live-horizon-health.mjs";
 const args = process.argv.slice(2);
 const resolveBlocker = args.at(-1) === "--resolve-blocker";
@@ -18,19 +18,24 @@ if ((!afterPublication && !["running", "blocked", "approval_required", "ready"].
 }
 const base = path.resolve("private-content/private-manifest.json");
 const manifest = JSON.parse(await fs.readFile(base, "utf8"));
+const readJson = file => fs.readFile(file, "utf8").then(JSON.parse);
+const credentials = async () => liveHealthCredentialsFromStores(await readJson("config/pages-pwa-public.json"),
+  await readJson("private-content/reader-codes.json"));
+const options = {fetchImpl: (url, init) => fetch(url, {...init, signal: AbortSignal.timeout(45000)})};
 if (afterPublication) {
   const [lane, readingId] = [summary, action];
   if (!Object.hasOwn(manifest.readings || {}, readingId)) throw new Error("PREPARATION_PUBLICATION_READBACK_REQUIRED");
-  const readJson = file => fs.readFile(file, "utf8").then(JSON.parse);
-  const credentials = liveHealthCredentialsFromStores(await readJson("config/pages-pwa-public.json"),
-    await readJson("private-content/reader-codes.json"));
-  const options = {fetchImpl: (url, init) => fetch(url, {...init, signal: AbortSignal.timeout(45000)})};
-  const named = await verifyLiveReading(credentials, readingId, options);
-  const health = await verifyLiveHorizon(credentials, options);
+  const auth = await credentials();
+  const named = await verifyLiveReading(auth, readingId, options);
+  const health = await verifyLiveHorizon(auth, options);
   manifest.preparationStatus = preparationStatusAfterPublication(manifest.preparationStatus, {lane, readingId, named, health});
 } else {
   const heartbeat = receiptPath ? JSON.parse(await fs.readFile(path.resolve(receiptPath), "utf8")) : undefined;
-  manifest.preparationStatus = preparationStatusCandidate(manifest.preparationStatus, {state, summary, action, heartbeat, resolveBlocker});
+  const incident = exhaustedHenryIncidentReading(manifest.preparationStatus, heartbeat);
+  const verifiedPublication = incident && Object.hasOwn(manifest.readings || {}, incident) &&
+    await verifyLiveReading(await credentials(), incident, options);
+  manifest.preparationStatus = preparationStatusCandidate(manifest.preparationStatus,
+    {state, summary, action, heartbeat, resolveBlocker, verifiedPublication});
 }
 const dir = path.resolve("private-content/automation/staging/service-status");
 await fs.mkdir(dir, {recursive: true});

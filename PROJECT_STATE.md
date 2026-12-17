@@ -1,3 +1,11 @@
+## 2026-12-17 — Matthew 22 Henry incident resolved
+
+Matthew 22 for December 22 reached independent review through the gated Luna fallback after the primary lane exhausted its candidates on December 15. Independent publication and authenticated v34 single and batch readbacks verified the complete Henry layer. The primary run on December 17 completed its forward drain with zero debt. The manager bound the original terminal, fallback, publication, and clean-drain evidence to a status-only resolution record. Exact private manifest readback preserved all 138 reading pointers and restricted sharing. The authenticated preparation panel now shows the Henry primary lane at no op and warns that one of eight studies is unavailable.
+
+Job 11 for December 24 is the sole gap. Its devotional was held before manifest promotion with `NORMALIZATION_DIAGNOSIS_CHANGED`. Automatic review rejected changing the expected local comparison followed by promotion because it could weaken a publication gate. The December 17 follow-up retained the staged study and publication hold. Seven devotionals and seven complete Henry layers are available, including six future days.
+
+The Henry recorder binds candidate exhaustion to one reading. A clean run clears that lane's incident only after authenticated readback verifies the full Henry layer for that same reading. Other lane errors and the measured study buffer remain visible. The private work-order record is in `private-content/automation/staging/claude-manager-2026-12-17/`.
+
 ## 2026-12-11 — Manager monitor follows the scheduled Henry receipt
 
 Codex CLI 0.177.3 changed both the version and executable digest bound to the December 10 qualification. The installed ChatGPT-only preflight qualified both author models, and both author schedules passed their read-only binding checks using the new receipt. All five schedules read back ACTIVE.

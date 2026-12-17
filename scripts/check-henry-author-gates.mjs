@@ -18,6 +18,8 @@ const priorInstructions = 'The following earlier instructions retain their uncha
 const dispatchCommand = /^& '[^']+' '(?<launcher>[^']+)' 'author-run' '--lane' '(?<lane>spark|luna)' '--max-readings' '\d+' '--codex-executable' '(?<executable>[^']+)' '--preflight-receipt' '(?<id>[a-f0-9]{64})' '--preflight-receipt-sha256' '(?<hash>[a-f0-9]{64})'$/;
 const bindingCommand = /^& '[^']+' '[^']+' '--check-binding' '(?<receipt>[^']+)' '(?<hash>[a-f0-9]{64})' '(?<executable>[^']+)'$/;
 const noWork = new Set(['forward_drain_complete', 'no_eligible_reading', 'awaiting_primary']);
+const completedDrain = new Set(['forward_drain_complete', 'no_eligible_reading']);
+const readingIdPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{2,159}$/;
 
 function gateEvents(memory, now) {
   return [...memory.matchAll(marker)]
@@ -57,14 +59,28 @@ export function authorRunReceipt(lane, shell) {
   });
   const result = results.length === 1 ? results[0] : null;
   const attempts = [result, ...(Array.isArray(result?.readings) ? result.readings : [])];
-  const code = attempts.find(row => typeof row?.code === 'string' && failureCode.test(row.code))?.code;
-  if (code) return { lane, lastOutcome: 'blocked', lastErrorCode: code };
+  const failureResult = attempts.find(row => typeof row?.code === 'string' && failureCode.test(row.code));
+  if (failureResult) {
+    const receipt = { lane, lastOutcome: 'blocked', lastErrorCode: failureResult.code };
+    const exhaustedIds = new Set(attempts.filter(row => row?.code === failureResult.code).map(row => row.readingId));
+    if (failureResult.code === 'V2_CANDIDATE_EXHAUSTED' && exhaustedIds.size === 1 &&
+        typeof failureResult.readingId === 'string' && readingIdPattern.test(failureResult.readingId)) {
+      receipt.incidentReadingId = failureResult.readingId;
+    }
+    return receipt;
+  }
 
   const isHandoff = row => row?.action === 'review_handoff' && row.state === 'review_pending';
   const isNoOp = row => row?.action === 'none' && noWork.has(row.state);
   if (shell.exit_code === 0 && result?.pipeline === 'mhc-evidence-author/v2' &&
       attempts.every(row => row?.code == null && (isHandoff(row) || isNoOp(row)))) {
-    return { lane, lastOutcome: attempts.some(isHandoff) ? 'success' : 'no_op', lastErrorCode: '' };
+    const receipt = { lane, lastOutcome: attempts.some(isHandoff) ? 'success' : 'no_op', lastErrorCode: '' };
+    const drained = result.queue?.forwardDebtCount === 0 && result.queue.awaitingReviewCount === 0 &&
+      attempts.every(row => completedDrain.has(row.state));
+    if ((receipt.lastOutcome === 'success' || drained) && !attempts.some(row => row.state === 'awaiting_primary')) {
+      receipt.cleanRun = true;
+    }
+    return receipt;
   }
   const lastErrorCode = shell.exit_code === 0 ? 'HENRY_AUTHOR_RESULT_UNVERIFIED' : 'HENRY_AUTHOR_RUN_FAILED';
   return { lane, lastOutcome: 'error', lastErrorCode };

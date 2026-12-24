@@ -5,6 +5,7 @@ import {AUTHOR_MODEL} from './mhc-v2-author-config.mjs';
 export const VERSION = 'mhc-evidence-author/v2';
 export const MODELS = {spark:AUTHOR_MODEL, luna:'gpt-5.6-luna'};
 export const MAX_PACKET_BYTES = 96 * 1024;
+export const MAX_LARGE_SECTION_PACKET_BYTES = 128 * 1024;
 export const MAX_BATCH_VERSES = 8;
 export const MAX_SUBMISSIONS = 2;
 export const REVIEW_ASSERTIONS = [
@@ -71,13 +72,21 @@ export function compileReading({entry,planVersion,scheduleDate,sourceManifest,ch
       const payload={schema_version:'mhc-evidence-packet/v2',author_version:VERSION,reading_id:entry.readingId,plan_version:planVersion,book_id:passage.bookId,chapter:passage.chapter,source_hash:chapter.source_hash,requests:records,evidence:evidence.filter(e=>wanted.has(e.evidence_id))};
       return {...payload,packet_id:`MHP2-${digestObject(payload).slice(0,32)}`};
     };
+    const sectionKey=request=>stableJson(request.source_unit_ids);
+    const largeSections=new Set();
+    for(const request of requests) {
+      const bytes=Buffer.byteLength(stableJson(packetFor([request])));
+      if(bytes>MAX_LARGE_SECTION_PACKET_BYTES)throw new Error('V2_SOURCE_PACKET_TOO_LARGE');
+      if(bytes>MAX_PACKET_BYTES)largeSections.add(sectionKey(request));
+    }
     let pending=[];
     const flush=()=>{if(pending.length){chapter.batches.push(packetFor(pending));pending=[];}};
     for(const request of requests) {
-      // Do not cross a natural source-range boundary. Split large treatments by
-      // verse count; do not truncate evidence to force a packet under the limit.
-      if(pending.length&&(stableJson(pending[0].source_unit_ids)!==stableJson(request.source_unit_ids)||pending.length>=MAX_BATCH_VERSES||Buffer.byteLength(stableJson(packetFor([...pending,request])))>MAX_PACKET_BYTES))flush();
-      if(Buffer.byteLength(stableJson(packetFor([request])))>MAX_PACKET_BYTES)throw new Error('V2_SOURCE_PACKET_TOO_LARGE');
+      // Only a section with an oversized single-verse packet gets the
+      // higher ceiling. Keep all its evidence and the same verse cap.
+      const section=sectionKey(request);
+      const ceiling=largeSections.has(section)?MAX_LARGE_SECTION_PACKET_BYTES:MAX_PACKET_BYTES;
+      if(pending.length&&(sectionKey(pending[0])!==section||pending.length>=MAX_BATCH_VERSES||Buffer.byteLength(stableJson(packetFor([...pending,request])))>ceiling))flush();
       pending.push(request);
     }
     flush();output.push(chapter);

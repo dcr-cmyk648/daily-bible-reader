@@ -68,7 +68,7 @@ function metadataFor(metadataByReadingId, readingId) {
   return metadataByReadingId && metadataByReadingId[readingId] || null;
 }
 
-export function selectMhcBackfillCandidate({plan, appConfig, metadataByReadingId, manifestReadingIds, pendingReadingIds = new Set(), heldReadingIds = new Set(), attemptState = null, now = new Date(), cooldownMs = MHC_BACKFILL_COOLDOWN_MS}) {
+export function selectMhcBackfillCandidate({plan, appConfig, metadataByReadingId, manifestReadingIds, pendingReadingIds = new Set(), heldReadingIds = new Set(), sourceBlockedReadingIds = new Set(), attemptState = null, now = new Date(), cooldownMs = MHC_BACKFILL_COOLDOWN_MS}) {
   const entries = orderedEntries(plan);
   const window = henryPriorityWindow(appConfig,now);
   const manifest = manifestReadingIds instanceof Set ? manifestReadingIds : new Set(manifestReadingIds || []);
@@ -92,7 +92,7 @@ export function selectMhcBackfillCandidate({plan, appConfig, metadataByReadingId
   // Forward debt keeps priority even while it is cooling down. Other eligible
   // forward dates may proceed, but historical work waits for this tier to clear.
   const tier = forward.length ? forward : candidates;
-  const eligible = tier.filter((candidate) => !candidate.coolingDown && !candidate.pending && !candidate.held)
+  const eligible = tier.filter((candidate) => !candidate.coolingDown && !candidate.pending && !candidate.held && !sourceBlockedReadingIds.has(candidate.entry.readingId))
     .sort((left, right) => forward.length ? left.entry.dayIndex - right.entry.dayIndex :
       (left.attemptedAtMs ?? -Infinity) - (right.attemptedAtMs ?? -Infinity) || left.entry.dayIndex - right.entry.dayIndex);
   const cooling = tier.filter((candidate) => candidate.coolingDown)

@@ -3,13 +3,14 @@ import {readFile,lstat,writeFile,unlink} from 'node:fs/promises';
 import path from 'node:path';
 import {isDeepStrictEqual} from 'node:util';
 import {startV2,advanceV2,sourceInput,assertAuthorExecutionAdmission} from './mhc-v2-service.mjs';
-import {MODELS,digestObject} from './mhc-v2.mjs';
+import {MODELS,VERSION,digestObject} from './mhc-v2.mjs';
 import {atomicJson,confined,maybeJson,readJson,loadJob,appendState} from './mhc-v2-store.mjs';
 import {authorFailure} from './mhc-v2-model-errors.mjs';
 import {configuredModels,jobModels,authorEffort,LEGACY_MODELS} from './mhc-v2-author-config.mjs';
 import {stageAuthorBlock} from './mhc-v2-author-status.mjs';
 import {sha256} from './mhc-pipeline.mjs';
 import {assertNativeWriterAllowed} from './mhc-native-supervisor-guard.mjs';
+import {safeV2ErrorCode} from './mhc-v2-error-code.mjs';
 
 const authorActions=new Set(['author_candidate','repair_candidate']);
 export const selectionBindingVersion='requested-reading/v1';
@@ -194,17 +195,33 @@ export async function runAuthorSession(ctx,{lane,codexExecutable,maxReadings=3,r
     if(!qualifiedBindings.some(r=>r.lane===binding.lane&&r.model===binding.model&&r.reasoning_effort===binding.reasoning_effort))throw Error('V2_TRANSPORT_PREFLIGHT_SELECTED_MODEL_UNQUALIFIED');
   }:undefined;
   const run=dependencies.run||spawnSync,clock=dependencies.clock||(()=>new Date()),{mcpNames,options}=preflight.transport;
-  const results=[],runDeadline=clock().getTime()+60*60*1000;
+  const results=[],sourceBlockedReadingIds=new Set(),runDeadline=clock().getTime()+60*60*1000;
+  let firstSourceBlock;
   for(let readingCount=0;readingCount<maxReadings&&clock().getTime()<runDeadline;readingCount++){
-    const work=await drainReading(readingCount?{...ctx,forwardOnly:true}:ctx,{lane,codexExecutable,run,clock,mcpNames,options,runDeadline,requestedReadingId,requestedDailyWorkOrder,requestedHistoricalAuthorization,historicalHealth:dependencies.historicalHealth,assertAuthorBinding});
+    let work;
+    try {
+      work=await drainReading(readingCount?{...ctx,forwardOnly:true}:ctx,{lane,codexExecutable,run,clock,mcpNames,options,runDeadline,requestedReadingId,requestedDailyWorkOrder,requestedHistoricalAuthorization,historicalHealth:dependencies.historicalHealth,assertAuthorBinding,sourceBlockedReadingIds});
+    } catch(error) {
+      if(!firstSourceBlock)throw error;
+      results.push({pipeline:VERSION,action:'none',state:'blocked',stage:error.stage||'controller',
+        code:safeV2ErrorCode(error),readingId:error.readingId||null});
+      break;
+    }
     results.push(work);
+    if(work.stage==='source'&&work.state==='blocked'){
+      firstSourceBlock??=work;
+      sourceBlockedReadingIds.add(work.readingId);
+      continue;
+    }
     if(work.action!=='review_handoff'||work.scheduleDate<henryToday(ctx,clock()))break;
   }
-  return {...results.at(-1),readings:results,preflightReceiptPath:preflight.receiptPath};
+  const terminal=results.at(-1);
+  const outcome=firstSourceBlock?{...(terminal.code?terminal:firstSourceBlock),state:'blocked'}:terminal;
+  return {...outcome,readings:results,preflightReceiptPath:preflight.receiptPath};
 }
 const henryToday=(ctx,now)=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Detroit',year:'numeric',month:'2-digit',day:'2-digit'}).format(now);
-async function drainReading(ctx,{lane,codexExecutable,run,clock,mcpNames,options,runDeadline,requestedReadingId,requestedDailyWorkOrder,requestedHistoricalAuthorization,historicalHealth,assertAuthorBinding}) {
-  let work=await startV2(ctx,lane,clock(),{requestedReadingId,requestedDailyWorkOrder,requestedHistoricalAuthorization},{health:historicalHealth,assertAuthorBinding});
+async function drainReading(ctx,{lane,codexExecutable,run,clock,mcpNames,options,runDeadline,requestedReadingId,requestedDailyWorkOrder,requestedHistoricalAuthorization,historicalHealth,assertAuthorBinding,sourceBlockedReadingIds}) {
+  let work=await startV2(ctx,lane,clock(),{requestedReadingId,requestedDailyWorkOrder,requestedHistoricalAuthorization},{health:historicalHealth,assertAuthorBinding,sourceBlockedReadingIds});
   // Classifying retained provider evidence is not a model dispatch. An expired
   // session may transfer its proven refusal, but cannot get time or attempts back.
   if(lane==='spark'&&work.code==='V2_WAKE_BUDGET'){

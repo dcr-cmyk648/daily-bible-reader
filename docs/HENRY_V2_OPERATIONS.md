@@ -272,13 +272,23 @@ their supporting evidence IDs. Code supplies scope, source labels, quotations,
 citations, model metadata and hashes. There is no generated fact ledger, protected
 ordinary vocabulary, copied quotation field, or hidden post-generation hydration.
 
-Packets follow natural Henry source-range boundaries, at most eight verses and
-96 KiB of serialized source packet. Full commentary atoms are deduplicated within
-each packet, retaining surrounding context. Evidence is never truncated to make
-an oversized packet fit; a source-preparation error must be corrected explicitly.
+Packets follow natural Henry source-range boundaries and contain at most eight
+verses. The serialized limit is 96 KiB for an ordinary section. When a section's
+complete single-verse packet exceeds 96 KiB, that section uses the separate
+128 KiB hard ceiling. A single verse above 128 KiB fails with
+`V2_SOURCE_PACKET_TOO_LARGE`. Each packet retains the complete eligible atoms,
+deduplicated within the packet, and their surrounding context.
 Every packet and final reading has exact verse completeness. Verse-focused runtime
 records retain honest direct/shared/no-distinct-comment scope. No runtime AI or
 app shell change is introduced.
+
+During a scheduled author run, a fresh reading that fails source compilation with
+`V2_SOURCE_PACKET_TOO_LARGE` or `V2_REQUIREMENT_EVIDENCE_MISSING` uses one reading
+slot. The run can try the next eligible reading within the same reading cap and
+wake deadline. The exclusion lasts for that wake. The terminal result retains
+each blocked reading and any later handoff, and the lane heartbeat records the
+blocked reading IDs and codes. The wake exits blocked even if another reading
+reaches review. Existing job revalidation and global failures still stop the run.
 
 The compiler preserves the existing verified normalized source path. Missing or
 explicitly recognized legacy v1/v2 normalization is rebuilt **in memory** from

@@ -1,3 +1,14 @@
+## 2026-12-24 — Matthew 24 Henry packet candidate
+
+A plan-bound private hold leaves Job 15 next in the installed author queue.
+The isolated candidate allows up to 128 KiB only for a Henry section whose
+complete single-verse packet exceeds 96 KiB. A hash comparison from the plan
+start preserved all 1,194 previously compilable readings and all 107 native job
+inputs. Matthew 24 now fits in eight packets, with a largest packet of 127,275
+bytes. The author run can continue past the two reading-specific source blockers
+and retains them in its terminal result and lane heartbeat. Manager review and
+runtime installation are pending.
+
 ## 2026-12-17 — Shared daily normalization verifier
 
 The daily verifier binds the current work order, primary review, validation bundle,

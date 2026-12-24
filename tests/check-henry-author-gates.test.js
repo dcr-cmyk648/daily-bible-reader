@@ -196,3 +196,22 @@ test('terminal Henry receipts identify an exhausted reading and distinguish a cl
   assert.equal(wrap({...drained, queue: {...drained.queue, forwardDebtCount: 1}}).cleanRun, undefined);
   assert.equal(wrap({...drained, state: 'awaiting_primary'}).cleanRun, undefined);
 });
+
+test('Henry heartbeat retains each source-blocked reading after downstream progress', async () => {
+  const {authorRunReceipt} = await modulePromise;
+  const pipeline = 'mhc-evidence-author/v2';
+  const block = (readingId, code) => ({pipeline, readingId, code, stage:'source', state:'blocked', action:'none'});
+  const first = block('FABRICATED-1', 'V2_SOURCE_PACKET_TOO_LARGE');
+  const second = block('FABRICATED-2', 'V2_REQUIREMENT_EVIDENCE_MISSING');
+  const handoff = {pipeline, readingId:'FABRICATED-3', state:'review_pending', action:'review_handoff'};
+  const drained = {pipeline, state:'no_eligible_reading', action:'none'};
+  for (const later of [handoff, drained]) {
+    const heartbeat = authorRunReceipt('henry_primary', {
+      exit_code:1, output:JSON.stringify({...first, readings:[first, second, later]})
+    });
+    assert.deepEqual(heartbeat, {
+      lane:'henry_primary', lastOutcome:'blocked', lastErrorCode:first.code,
+      blockedReadings:[{readingId:first.readingId, code:first.code}, {readingId:second.readingId, code:second.code}]
+    });
+  }
+});

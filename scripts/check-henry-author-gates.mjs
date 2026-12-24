@@ -62,6 +62,15 @@ export function authorRunReceipt(lane, shell) {
   const failureResult = attempts.find(row => typeof row?.code === 'string' && failureCode.test(row.code));
   if (failureResult) {
     const receipt = { lane, lastOutcome: 'blocked', lastErrorCode: failureResult.code };
+    const blockedReadings = new Map();
+    for (const row of attempts) {
+      if (row?.state === 'blocked' && row.stage === 'source' &&
+          ['V2_SOURCE_PACKET_TOO_LARGE', 'V2_REQUIREMENT_EVIDENCE_MISSING'].includes(row.code) &&
+          typeof row.readingId === 'string' && readingIdPattern.test(row.readingId)) {
+        blockedReadings.set(row.readingId, {readingId:row.readingId, code:row.code});
+      }
+    }
+    if (blockedReadings.size) receipt.blockedReadings = [...blockedReadings.values()];
     const exhaustedIds = new Set(attempts.filter(row => row?.code === failureResult.code).map(row => row.readingId));
     if (failureResult.code === 'V2_CANDIDATE_EXHAUSTED' && exhaustedIds.size === 1 &&
         typeof failureResult.readingId === 'string' && readingIdPattern.test(failureResult.readingId)) {

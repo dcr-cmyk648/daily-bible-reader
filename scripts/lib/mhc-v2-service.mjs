@@ -134,7 +134,7 @@ function report(ctx,job,extra={}) {
   return {pipeline:VERSION,lane:'henry_backfill',readingId:job.input.reading_id,scheduleDate:job.input.schedule_date,state:job.state.phase,action:'none',published:job.state.phase==='published',validatedBatches:complete,totalBatches:total,totalSubmissions:job.state.total_submissions,code:job.state.blocker?.code||null,...(batch?{requiredModel:jobModels(job)[batch.lane]}:{}),...extra};
 }
 
-async function selection(ctx,jobs,now,heldReadingIds=new Set()) {
+async function selection(ctx,jobs,now,heldReadingIds=new Set(),sourceBlockedReadingIds) {
   const manifest=await readJson(await confined(ctx.privateRoot,'private-manifest.json',{missing:false}));
   const pending=await pendingHenryHandoffs({privateRoot:ctx.privateRoot,plan:ctx.plan,manifest,handoffSchema:await readJson(path.join(ctx.releaseRoot,'schemas/mhc-native-review-handoff.schema.json'))});
   for(const job of jobs){
@@ -148,7 +148,7 @@ async function selection(ctx,jobs,now,heldReadingIds=new Set()) {
   const metadata=new Map();
   for(const entry of ctx.plan.entries.filter(e=>manifest.readings?.[e.readingId]))metadata.set(entry.readingId,await maybeJson(await confined(ctx.privateRoot,`bridge/celebration-y3q4/${entry.readingId}.metadata.json`)));
   const attemptState=await maybeJson(await confined(ctx.privateRoot,'automation/mhc-backfill-attempt-state.json'));
-  return selectMhcBackfillCandidate({plan:ctx.plan,appConfig:ctx.appConfig,metadataByReadingId:metadata,manifestReadingIds:Object.keys(manifest.readings||{}),pendingReadingIds:pending,heldReadingIds,attemptState,now});
+  return selectMhcBackfillCandidate({plan:ctx.plan,appConfig:ctx.appConfig,metadataByReadingId:metadata,manifestReadingIds:Object.keys(manifest.readings||{}),pendingReadingIds:pending,heldReadingIds,sourceBlockedReadingIds,attemptState,now});
 }
 
 // Explicit operator recovery only: migrate today's failed v1 contract once,
@@ -226,7 +226,7 @@ function authorMaintenance(ctx,job,now) {
   }
   return transitions;
 }
-async function selectAuthorJob(ctx,jobs,lane,now,{dailyEntry,edf=false}={}) {
+async function selectAuthorJob(ctx,jobs,lane,now,{dailyEntry,edf=false,sourceBlockedReadingIds}={}) {
   const checked=async selection=>{if(selection.job)await assertAuthorExecutionsFinished(selection.job);return selection;};
   const held=await authorHeldReadingIds(ctx);
   const window=henryPriorityWindow(ctx.appConfig,now),forward=j=>!ctx.forwardOnly||(j.input.schedule_date>=window.today&&j.input.schedule_date<=window.horizonDate);
@@ -248,7 +248,7 @@ async function selectAuthorJob(ctx,jobs,lane,now,{dailyEntry,edf=false}={}) {
   }
   if(queued)return checked({job:queued,kind:'queued'});
   if(lane!=='spark'){const fallback=earliest('fallback_pending');if(fallback)return checked({job:fallback,kind:'fallback_pending'});}
-  const selected=await selection(ctx,jobs,now,held);
+  const selected=await selection(ctx,jobs,now,held,sourceBlockedReadingIds);
   if(dailyEntry&&lane!=='luna'&&(!selected.candidate||dailyEntry.dayIndex<=selected.candidate.entry.dayIndex))return {entry:dailyEntry,kind:'daily_dependency',queue:selected.queue};
   return {entry:selected.candidate?.entry,kind:'new',queue:selected.queue};
 }
@@ -376,7 +376,7 @@ export async function selectAuthorWorkV2(ctx,{requestedReadingId,lane,requestedD
     requiredModel:(job?jobModels(job):configuredModels(ctx))[authorLane],selectionKind:selected.kind,...(daily?{dailyDependency:daily.proof}:{})};
 }
 
-async function defaultAuthorAdmission(ctx,lane,now,health) {
+async function defaultAuthorAdmission(ctx,lane,now,health,sourceBlockedReadingIds) {
   const held=await authorHeldReadingIds(ctx);
   const window=henryPriorityWindow(ctx.appConfig,now),raw=await allJobs(ctx,{readOnly:true});
   // Project original maintenance and selection without initializing partial jobs,
@@ -386,7 +386,7 @@ async function defaultAuthorAdmission(ctx,lane,now,health) {
     if(!held.has(job.input.reading_id))for(const transition of authorMaintenance(ctx,value,now))value={...value,state:transition.state};
     return value;
   });
-  const selected=await selectAuthorJob(ctx,projected,lane,now),id=selected.job?.input.reading_id??selected.entry?.readingId,
+  const selected=await selectAuthorJob(ctx,projected,lane,now,{sourceBlockedReadingIds}),id=selected.job?.input.reading_id??selected.entry?.readingId,
     entry=ctx.plan.entries.find(e=>e.readingId===id),historical=entry&&entry.dayIndex<window.currentDay;
   if(selected.kind==='held_active')return {pending:authorHeldWork(selected.heldReadingId)};
   let buffer,proof;
@@ -410,19 +410,21 @@ async function defaultAuthorAdmission(ctx,lane,now,health) {
 }
 
 export async function startV2(ctx,lane,now=new Date(),{requestedReadingId,requestedDailyWorkOrder,requestedHistoricalAuthorization}={},
-  {health=historicalForwardHealth,assertAuthorBinding}={}) {
+  {health=historicalForwardHealth,assertAuthorBinding,sourceBlockedReadingIds}={}) {
   await assertNativeWriterAllowed(ctx);
   if(!MODELS[lane])throw new Error('V2_MODEL_NOT_ALLOWED');
   if(requestedDailyWorkOrder!==undefined&&requestedReadingId===undefined)throw new Error('V2_DAILY_DEPENDENCY_READING_REQUIRED');
   if(requestedHistoricalAuthorization!==undefined&&(requestedReadingId===undefined||requestedDailyWorkOrder!==undefined))throw new Error('V2_HISTORICAL_ARGUMENTS_INVALID');
   let exact;
   if(requestedReadingId!==undefined){exact=requestedHistoricalAuthorization===undefined?await selectAuthorWorkV2(ctx,{requestedReadingId,lane,requestedDailyWorkOrder},now):await checkedHistoricalSelection(ctx,requestedReadingId,lane,requestedHistoricalAuthorization,now);if(exact.action!=='selected')return exact;ctx={...ctx,forwardOnly:!exact.historical};}
-  const admission=requestedReadingId===undefined?await defaultAuthorAdmission(ctx,lane,now,health):null;
+  const admission=requestedReadingId===undefined?await defaultAuthorAdmission(ctx,lane,now,health,sourceBlockedReadingIds):null;
   if(admission?.pending&&!admission.ctx)return admission.pending;
   if(admission)ctx=admission.ctx;
   const held=await authorHeldReadingIds(ctx),window=henryPriorityWindow(ctx.appConfig,now),allowed=job=>!held.has(job.input.reading_id)&&(!admission?.restricted||
     job.input.schedule_date>=window.today&&job.input.schedule_date<=window.horizonDate);
   let jobs=await allJobs(ctx,{readOnly:true});
+  const selectionOptions={dailyEntry:exact?.selectionKind==='daily_dependency'?ctx.plan.entries.find(e=>e.readingId===requestedReadingId):undefined,
+    edf:Boolean(exact)&&!exact.historical,sourceBlockedReadingIds};
   const qualify=async selected=>{
     if(!assertAuthorBinding||selected.kind==='held_active'||!selected.job&&!selected.entry)return;
     const job=selected.job,next=job&&nextBatch(job),authorLane=selected.kind==='fallback_pending'?'luna':next?.lane??lane;
@@ -437,7 +439,7 @@ export async function startV2(ctx,lane,now=new Date(),{requestedReadingId,reques
       if(allowed(job)&&(requestedReadingId===undefined||job.input.reading_id===requestedReadingId))for(const transition of authorMaintenance(ctx,value,now))value={...value,state:transition.state};
       return value;
     }).filter(job=>allowed(job)||job.state?.phase==='generating');
-    await qualify(await selectAuthorJob(ctx,projected,exact?.historical?undefined:lane,now,{dailyEntry:exact?.selectionKind==='daily_dependency'?ctx.plan.entries.find(e=>e.readingId===requestedReadingId):undefined,edf:Boolean(exact)&&!exact.historical}));
+    await qualify(await selectAuthorJob(ctx,projected,exact?.historical?undefined:lane,now,selectionOptions));
   }
   for(const partial of jobs.filter(j=>!j.state&&allowed(j)&&(requestedReadingId===undefined||j.input.reading_id===requestedReadingId))){const entry=ctx.plan.entries.find(e=>e.readingId===partial.input.reading_id);if(!entry)throw new Error('V2_PARTIAL_JOB_PLAN_CHANGED');const sources=await sourceInput(ctx,entry);if(sources.input.input_sha256!==partial.input.input_sha256)throw new Error('V2_PARTIAL_JOB_SOURCE_CHANGED');await createJob(ctx.jobRoot,partial.input,now);}
   jobs=await allJobs(ctx,{readOnly:true});
@@ -453,7 +455,7 @@ export async function startV2(ctx,lane,now=new Date(),{requestedReadingId,reques
   // Preserve genuine owners even if a hold changed after admission. Maintenance
   // still excludes held jobs; a partial input without events is not an owner.
   jobs=(await allJobs(ctx,{readOnly:true})).filter(job=>allowed(job)||job.state?.phase==='generating');
-  const selected=await selectAuthorJob(ctx,jobs,exact?.historical?undefined:lane,now,{dailyEntry:exact?.selectionKind==='daily_dependency'?ctx.plan.entries.find(e=>e.readingId===requestedReadingId):undefined,edf:Boolean(exact)&&!exact.historical});let job=selected.job;
+  const selected=await selectAuthorJob(ctx,jobs,exact?.historical?undefined:lane,now,selectionOptions);let job=selected.job;
   await qualify(selected);
   if(selected.kind==='held_active')return authorHeldWork(selected.heldReadingId);
   if(selected.kind==='queued'){job=(await checkedJob(ctx,job.input.reading_id)).job;const next=nextBatch(job);if(next&&next.lane!==lane)return ownershipWake(ctx,job,now);job=await appendState(job,'queued_authoring_resumed',{...job.state,phase:'generating'},now);}
@@ -473,7 +475,18 @@ export async function startV2(ctx,lane,now=new Date(),{requestedReadingId,reques
     const entry=selected.entry;
     if(ctx.forwardOnly&&entry.dayIndex<window.currentDay)return {pipeline:VERSION,action:'none',state:'forward_drain_complete',queue:selected.queue};
     if(entry.dayIndex>window.horizonDay)throw new Error('V2_OUTSIDE_HORIZON');
-    const sources=await sourceInput(ctx,entry);job=await createJob(ctx.jobRoot,sources.input,now,configuredModels(ctx));
+    let sources;
+    try {
+      sources=await sourceInput(ctx,entry);
+    } catch(error) {
+      // A new reading can fail before claiming a job. Failures while
+      // revalidating a retained job still stop the wake and preserve its owner.
+      if(!sourceBlockedReadingIds||error.stage!=='source'||error.readingId!==entry.readingId||
+        !['V2_SOURCE_PACKET_TOO_LARGE','V2_REQUIREMENT_EVIDENCE_MISSING'].includes(error.message))throw error;
+      return {pipeline:VERSION,action:'none',state:'blocked',stage:'source',code:error.message,
+        readingId:entry.readingId,scheduleDate:scheduleDateForEntry(ctx.appConfig,entry),published:false};
+    }
+    job=await createJob(ctx.jobRoot,sources.input,now,configuredModels(ctx));
     if(selected.kind==='daily_dependency')job=await appendState(job,'daily_dependency_admitted',{...job.state,history:[...job.state.history,{kind:'daily_dependency_admitted',...exact.dailyDependency}]},now);
   }
   if(exact?.historical)job=await appendState(job,'historical_authorization_admitted',{...job.state,history:[...job.state.history,{kind:'historical_authorization_admitted',...exact.historicalProof}]},now);

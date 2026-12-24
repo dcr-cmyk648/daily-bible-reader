@@ -6,8 +6,8 @@ import os from 'node:os';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {createRequire} from 'node:module';
-import {VERSION,MODELS,REVIEW_ASSERTIONS,passageScope,compileReading,validateCandidate,digestObject} from '../scripts/lib/mhc-v2.mjs';
-import {sha256,normalizedBatchHash} from '../scripts/lib/mhc-pipeline.mjs';
+import {VERSION,MODELS,MAX_PACKET_BYTES,MAX_LARGE_SECTION_PACKET_BYTES,REVIEW_ASSERTIONS,passageScope,compileReading,validateCandidate,digestObject} from '../scripts/lib/mhc-v2.mjs';
+import {sha256,normalizedBatchHash,stableJson} from '../scripts/lib/mhc-pipeline.mjs';
 import {serviceContext,startV2,statusV2,selectAuthorWorkV2,selectHistoricalAuthorWorkV2,historicalSelectionBindingVersion,sourceInput,advanceV2,buildReview,reviewWorkOrderV2,applyReviewV2,editorialRepairV2,requestEditorialV2,migrateCurrentV2,reopenReviewV2} from '../scripts/lib/mhc-v2-service.mjs';
 import {atomicJson,appendState,loadJob,readJson,bytesFor,createJob} from '../scripts/lib/mhc-v2-store.mjs';
 import {writeFileSync,readdirSync} from 'node:fs';
@@ -764,7 +764,122 @@ test('migration refuses a controller/permission failure and another active autho
 test('v2 rejects hidden evidence and duplicate/missing verse records',()=>{const p=input(3).chapters[0].batches[0],c=candidate(p);c.records[0].sentences[0].evidence_ids=['fabricated:hidden'];assert.equal(validateCandidate(c,p).valid,false);const d=candidate(p);d.records[1]=d.records[0];assert.ok(validateCandidate(d,p).diagnostics.some(d=>d.code==='V2_VERSE_COVERAGE'));});
 test('v2 required-evidence diagnostic identifies support rather than prescribing word insertion',()=>{const p=input(1).chapters[0].batches[0];p.evidence.push({...p.evidence[0],evidence_id:'fabricated:identity',text:'FABRICATED: Maribel is the caretaker.',text_sha256:sha256('FABRICATED: Maribel is the caretaker.')});p.requests[0].evidence_ids.push('fabricated:identity');p.requests[0].requirements=[{kind:'identity',terms:['Maribel'],evidence_ids:['fabricated:identity']}];const c=candidate(p);c.records[0].sentences[0].text='FABRICATED: Maribel carries helpful supplies for struggling families.';const result=validateCandidate(c,p);assert.equal(result.valid,false);assert.deepEqual(result.diagnostics.find(d=>d.code==='V2_REQUIRED_EVIDENCE').evidence_ids,['fabricated:identity']);});
 test('v2 detects changed atom bytes before authoring',()=>{const u=unit(1,1,1);u.source_atoms[0].text+=' changed';assert.throws(()=>compileReading({entry:{readingId:'FAB-001',passages:[{bookId:'TST',chapter:1,verseCount:1}]},planVersion:'fab',scheduleDate:'2026-09-13',sourceManifest,chapters:[{bookId:'TST',chapter:1,units:[u]}]}),/V2_SOURCE_INTEGRITY/);});
-test('v2 refuses oversized evidence rather than silently dropping context',()=>{const u=unit(1,1,1),text='FABRICATED long evidence. '.repeat(4200);u.source_atoms[0].text=text;u.source_atoms[0].text_sha256=sha256(text);assert.throws(()=>compileReading({entry:{readingId:'FAB-001',passages:[{bookId:'TST',chapter:1,verseCount:1}]},planVersion:'fab',scheduleDate:'2026-09-13',sourceManifest,chapters:[{bookId:'TST',chapter:1,units:[u]}]}),/V2_SOURCE_PACKET_TOO_LARGE/);});
+function sectionWithEvidence(chapter,start,end,paddingBytes) {
+  const source=unit(chapter,start,end);
+  const count=40;
+  for(let i=0;i<count;i++){
+    const text='FABRICATED commentary filler. '.padEnd(Math.floor(paddingBytes/count)+(i<paddingBytes%count?1:0),'x');
+    source.source_atoms.push({source_atom_id:`${source.source_unit_id}:a${i+2}`,sequence:i+2,
+      atom_type:'commentary',text,text_sha256:sha256(text)});
+  }
+  return source;
+}
+
+function sectionPackets(units,verseCount) {
+  return compileReading({entry:{readingId:'FAB-1',passages:[{bookId:'TST',chapter:1,verseCount}]},
+    planVersion:'fabricated-plan',scheduleDate:'2026-09-13',sourceManifest,
+    chapters:[{bookId:'TST',chapter:1,units}]}).chapters[0].batches;
+}
+
+const packetBytes=packet=>Buffer.byteLength(stableJson(packet));
+test('only an oversized single verse raises its natural section limit',()=>{
+  const sample=sectionWithEvidence(1,1,8,80000);
+  const ordinary=sectionWithEvidence(1,1,8,80000+MAX_PACKET_BYTES-500-packetBytes(sectionPackets([sample],1)[0]));
+  const large=sectionWithEvidence(1,9,17,97000);
+  const packets=sectionPackets([ordinary,large],17);
+  const ordinaryPackets=packets.filter(packet=>packet.requests[0].source_unit_ids[0]===ordinary.source_unit_id);
+  const largePackets=packets.slice(ordinaryPackets.length);
+  assert.ok(ordinaryPackets.length>1);
+  assert.ok(ordinaryPackets.every(packet=>packetBytes(packet)<=MAX_PACKET_BYTES));
+  assert.deepEqual(largePackets.map(packet=>packet.requests.length),[8,1]);
+  assert.ok(largePackets.every(packet=>packetBytes(packet)>MAX_PACKET_BYTES&&packetBytes(packet)<=MAX_LARGE_SECTION_PACKET_BYTES));
+  assert.deepEqual(packets.flatMap(packet=>packet.requests.map(request=>request.verse_id)),
+    Array.from({length:17},(_,i)=>`TST.1.${i+1}`));
+  for(const packet of packets){
+    const section=packet.requests[0].source_unit_ids[0]===ordinary.source_unit_id?ordinary:large;
+    assert.deepEqual(packet.evidence.map(atom=>[atom.evidence_id,atom.text,atom.text_sha256]),
+      section.source_atoms.map(atom=>[atom.source_atom_id,atom.text,atom.text_sha256]));
+    for(const request of packet.requests)assert.deepEqual(request.evidence_ids,packet.evidence.map(atom=>atom.evidence_id));
+  }
+});
+
+test('the complete single-verse packet may reach the 128 KiB hard ceiling by bytes',()=>{
+  const sample=sectionWithEvidence(1,1,1,110000);
+  const exactPadding=110000+MAX_LARGE_SECTION_PACKET_BYTES-packetBytes(sectionPackets([sample],1)[0]);
+  assert.equal(packetBytes(sectionPackets([sectionWithEvidence(1,1,1,exactPadding)],1)[0]),MAX_LARGE_SECTION_PACKET_BYTES);
+  assert.throws(()=>sectionPackets([sectionWithEvidence(1,1,1,exactPadding+1)],1),/V2_SOURCE_PACKET_TOO_LARGE/);
+});
+
+async function replaceFabricatedSource(ctx,chapter,verseCount,units) {
+  const stem=`normalized/TST/${String(chapter).padStart(3,'0')}`;
+  await writeFile(path.join(ctx.mhcRoot,`${stem}.jsonl`),units.map(source=>JSON.stringify(source)).join('\n')+'\n');
+  await atomicJson(ctx.mhcRoot,`${stem}.manifest.json`,{source_archive_sha256:sourceManifest.archive_sha256,
+    book_id:'TST',chapter,indexed_verse_count:verseCount,normalized_batch_sha256:normalizedBatchHash(units)});
+}
+
+test('a large complete section reaches author transport and independent review with the usual budgets',async t=>{
+  const f=await fixture(t,{verseCount:9});
+  const source=sectionWithEvidence(1,1,9,97000);
+  await replaceFabricatedSource(f.ctx,1,9,[source]);
+  const model=fabricatedModelRun();
+  const result=await runAuthorSession(f.ctx,{lane:'spark',codexExecutable:process.execPath,maxReadings:1},
+    {run:model.run,clock:()=>f.now});
+  assert.equal(result.action,'review_handoff');
+  assert.equal(model.calls,2);
+  const job=await loadJob(path.join(f.ctx.jobRoot,'FAB-1'));
+  assert.equal(job.state.session.submissions,2);
+  assert.equal(Date.parse(job.state.session.deadline_at)-Date.parse(job.state.session.started_at),3600000);
+  const {bundle}=await buildReview(f.ctx,'FAB-1');
+  assert.deepEqual(bundle.source_packets,job.input.chapters[0].batches);
+  assert.ok(bundle.source_packets.every(packet=>packetBytes(packet)>MAX_PACKET_BYTES));
+});
+
+async function queueSourceFixture(t) {
+  const f=await fixture(t,{verseCount:1,chapterCount:3,readingCount:3});
+  for(const [index,entry] of f.ctx.plan.entries.entries())entry.passages=[entry.passages[index]];
+  await replaceFabricatedSource(f.ctx,1,1,[sectionWithEvidence(1,1,1,140000)]);
+  return f;
+}
+
+test('source blocks consume reading slots, expose both codes and still permit the next eligible handoff',async t=>{
+  const f=await queueSourceFixture(t),model=noProbeModel();
+  const source=unit(2,1,1);
+  const text='v. 1. FABRICATED helper named Maribelé brings parcels.';
+  Object.assign(source,{source_text:text,source_text_sha256:sha256(text),worker_source_sha256:sha256(text)});
+  Object.assign(source.source_atoms[0],{text,text_sha256:sha256(text)});
+  await replaceFabricatedSource(f.ctx,2,1,[source]);
+  const reuse=await fabricatedReuse(f);
+  const start=maxReadings=>runAuthorSession(f.ctx,{...reuse.options,maxReadings},{run:model.run,clock:()=>f.now});
+  const capped=await start(2);
+  assert.equal(capped.state,'blocked');
+  assert.deepEqual(capped.readings.map(row=>[row.readingId,row.stage,row.code]),[
+    ['FAB-1','source','V2_SOURCE_PACKET_TOO_LARGE'],['FAB-2','source','V2_REQUIREMENT_EVIDENCE_MISSING']
+  ]);
+  assert.equal(model.normal.calls,0);
+  assert.deepEqual(await readdir(f.ctx.jobRoot),[]);
+  const result=await start(3);
+  assert.equal(result.state,'blocked');
+  assert.deepEqual(result.readings.slice(0,2),capped.readings);
+  assert.equal(result.readings[2].action,'review_handoff');
+  assert.equal(result.readings[2].readingId,'FAB-3');
+  assert.equal(model.normal.calls,1);
+  assert.deepEqual(await readdir(f.ctx.jobRoot),['FAB-3']);
+});
+
+test('a provenance mismatch stops a wake after a reading-specific source block',async t=>{
+  const f=await queueSourceFixture(t),model=noProbeModel(),reuse=await fabricatedReuse(f);
+  const source=unit(2,1,1);
+  source.provenance.archive_sha256='f'.repeat(64);
+  await replaceFabricatedSource(f.ctx,2,1,[source]);
+  const result=await runAuthorSession(f.ctx,{...reuse.options,maxReadings:3},{run:model.run,clock:()=>f.now});
+  assert.equal(result.state,'blocked');
+  assert.equal(result.code,'V2_NORMALIZED_PROVENANCE_MISMATCH');
+  assert.deepEqual(result.readings.map(row=>[row.readingId,row.code]),[
+    ['FAB-1','V2_SOURCE_PACKET_TOO_LARGE'],['FAB-2','V2_NORMALIZED_PROVENANCE_MISMATCH']
+  ]);
+  assert.equal(model.normal.calls,0);
+  assert.deepEqual(await readdir(f.ctx.jobRoot),[]);
+});
 
 test('real v2 modules drain multiple chapters, approve, finalize and require exact matching publication',async t=>{
   const {ctx,now}=await fixture(t,{chapterCount:3});const {report,count}=await drain(ctx,now);assert.equal(count,6);assert.equal(report.action,'review_handoff');assert.equal(report.published,false);

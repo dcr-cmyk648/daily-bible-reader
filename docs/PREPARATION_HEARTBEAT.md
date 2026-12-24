@@ -55,6 +55,19 @@ publish their heartbeat too. `ready` is rejected unless the sanitized measuremen
 is complete and its entire measured horizon is ready. A transport error must not
 reuse an old measurement to assert a successful new health check.
 
+The Henry author recorder adds `attemptedAt` in ISO UTC. The writer uses that
+time for the lane and rejects invalid or future timestamps. Older attempts
+cannot replace newer lane state, and `lastRunAt` keeps the latest recorded run.
+Receipts without `attemptedAt` keep using the writer's time.
+
+The review lane can include its own `--heartbeat` and up to two repeatable
+`--carry-heartbeat <private JSON>` options in one status candidate. The same carry
+option works with `--after-publication review <readingId>`. Each carried receipt
+must have `attemptedAt`, be for a distinct Henry author lane, and omit `buffer`.
+The CLI reports skipped lanes in `skippedCarriedHeartbeats` when the attempt is
+already reflected or superseded. Carrying preserves existing success timestamps
+and uses the same named publication verification for resolving a Henry incident.
+
 State merging preserves blocked/error receipts from every other lane and their
 summary/action even when a daily no-op requests `running` or `ready`. A same-lane
 no-op or retry-start receipt also cannot erase that lane's recorded error. A successful, actual repaired

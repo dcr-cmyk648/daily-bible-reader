@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
-const { mkdir, mkdtemp, rm, writeFile } = require('node:fs/promises');
+const { spawnSync } = require('node:child_process');
+const { mkdir, mkdtemp, readFile, rm, writeFile } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
@@ -99,6 +100,31 @@ test('an executable replacement invalidates its old receipt without starting the
   await writeFile(executable, earlier);
   await writeFile(receiptPath, receipt + '\n');
   assert.equal(await authorBindingError(input), 'V2_TRANSPORT_PREFLIGHT_RECEIPT_INVALID');
+});
+
+test('the recorder writes the same current UTC time to the heartbeat and gate marker', async t => {
+  const fixture = await mkdtemp(path.join(tmpdir(), 'henry-fabricated-record-'));
+  t.after(() => rm(fixture, {recursive: true, force: true}));
+  const gate = path.join(fixture, '.codex', 'automations', 'backfill-daily-bible-reader-henry');
+  await mkdir(gate, {recursive: true});
+  await writeFile(path.join(fixture, 'fake-home.cjs'), `require("node:os").homedir = () => process.cwd();
+    require("node:module").syncBuiltinESMExports();`);
+  await writeFile(path.join(fixture, 'terminal.json'), JSON.stringify({exit_code: 1,
+    output: JSON.stringify({schemaVersion: 'mhc-native-launch-result/v1', code: 'FABRICATED_AUTHOR_ERROR'})}));
+  const start = Date.now();
+  const run = spawnSync(process.execPath, ['--require', './fake-home.cjs',
+    path.resolve(__dirname, '../scripts/check-henry-author-gates.mjs'), '--record', 'henry_primary', 'terminal.json'],
+  {cwd: fixture, encoding: 'utf8'});
+  assert.ifError(run.error);
+  assert.equal(run.status, 0, run.stderr);
+  const receipt = JSON.parse(run.stdout);
+  assert.equal(receipt.lastOutcome, 'blocked');
+  assert.equal(receipt.lastErrorCode, 'FABRICATED_AUTHOR_ERROR');
+  const at = Date.parse(receipt.attemptedAt);
+  assert.ok(at >= start && at <= Date.now());
+  assert.equal(receipt.attemptedAt, new Date(at).toISOString());
+  assert.equal((await readFile(path.join(gate, 'memory.md'), 'utf8')).trim(),
+    `HENRY_AUTHOR_GATE ${receipt.attemptedAt} blocked FABRICATED_AUTHOR_ERROR`);
 });
 
 test('the manager follows agreeing scheduler prompts through a receipt rotation', async t => {

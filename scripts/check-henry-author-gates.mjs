@@ -188,7 +188,8 @@ async function main() {
     const receipt = authorRunReceipt(lane, JSON.parse(await readFile(shellPath, 'utf8')));
     const [label, id] = authors[lane];
     const state = receipt.lastErrorCode ? `blocked ${receipt.lastErrorCode}` : 'verified';
-    await appendFile(path.join(automationRoot, id, 'memory.md'), `\nHENRY_AUTHOR_GATE ${new Date(now).toISOString()} ${state}\n`);
+    receipt.attemptedAt = new Date().toISOString();
+    await appendFile(path.join(automationRoot, id, 'memory.md'), `\nHENRY_AUTHOR_GATE ${receipt.attemptedAt} ${state}\n`);
     console.log(JSON.stringify(receipt));
     if (receipt.lastErrorCode) console.error(`STATUS FOR USER: Henry ${label} failed (${receipt.lastErrorCode}).`);
     return;

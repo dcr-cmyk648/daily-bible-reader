@@ -349,3 +349,187 @@ test("the actual status CLI stages a no-op heartbeat without mutating the manife
     fs.rmSync(resolved, {recursive: true, force: true});
   }
 });
+
+const authorAttempt = "2026-12-24T06:05:00.125Z";
+const carryTime = "2026-12-24T07:20:00.000Z";
+const fabricatedBlockedAuthor = {lane: "henry_primary", lastOutcome: "blocked",
+  lastErrorCode: "V2_SOURCE_PACKET_TOO_LARGE", attemptedAt: authorAttempt};
+
+test("the review heartbeat carries both author lanes at their original times through the reader projection", async () => {
+  const [, {preparationStatusCandidate}] = await modules;
+  const priorTime = "2026-12-23T06:05:00Z";
+  const {input} = await scenario(10, 8, 8, priorTime);
+  input.service.lanes.henry_primary.lastSuccessAt = priorTime;
+  const recovery = {lane: "henry_recovery", lastOutcome: "success", attemptedAt: "2026-12-24T06:45:00Z"};
+  const result = preparationStatusCandidate(input.service, {state: "running", now: carryTime,
+    heartbeat: {lane: "review", lastOutcome: "no_op"}, carriedHeartbeats: [fabricatedBlockedAuthor, recovery]});
+  assert.equal(result.state, "blocked");
+  assert.equal(result.lastRunAt, carryTime);
+  assert.equal(result.lastSuccessAt, priorTime);
+  assert.equal(result.lanes.henry_primary.lastSuccessAt, priorTime);
+  assert.equal(result.lanes.henry_recovery.lastSuccessAt, undefined);
+  assert.deepEqual(result.buffer, input.service.buffer);
+  const manifest = {preparationStatus: result};
+  const owner = core.preparationServiceStatus(manifest, {authorId: "dustin"});
+  assert.deepEqual(owner.lanes.henry_primary, {lastAttemptAt: authorAttempt, lastOutcome: "blocked",
+    lastErrorCode: "V2_SOURCE_PACKET_TOO_LARGE"});
+  assert.equal(owner.lanes.henry_recovery.lastAttemptAt, recovery.attemptedAt);
+  assert.equal(owner.lanes.review.lastAttemptAt, carryTime);
+  assert.equal(owner.hasUnresolvedLaneError, true);
+  const other = core.preparationServiceStatus(manifest, {authorId: "shane"});
+  assert.equal(other.hasUnresolvedLaneError, true);
+  assert.equal(other.lanes, undefined);
+});
+
+test("timestamp validation rejects future and invalid dates, and old receipts cannot roll back state", async () => {
+  const [, {preparationStatusCandidate, preparationHeartbeatPlan}] = await modules;
+  const {input} = await scenario(10, 8, 8, authorAttempt);
+  const options = {state: "running", now: carryTime};
+  for (const attemptedAt of ["2026-12-24T07:20:00.001Z", "2026-02-30T06:00:00Z", "2026-12-24T24:00:00Z",
+    "2026-12-24", "2026-12-24T06:00:00", "December 24, 2026", null, 0]) {
+    for (const receiptOptions of [{heartbeat: {...fabricatedBlockedAuthor, attemptedAt}},
+      {carriedHeartbeats: [{...fabricatedBlockedAuthor, attemptedAt}]}]) {
+      assert.throws(() => preparationStatusCandidate(input.service, {...options, ...receiptOptions}), /PREPARATION_HEARTBEAT_INVALID/);
+    }
+  }
+  const older = {...fabricatedBlockedAuthor, attemptedAt: "2026-12-23T06:05:00Z"};
+  const stale = preparationStatusCandidate(input.service, {...options, state: "blocked",
+    summary: "FABRICATED stale error", heartbeat: older});
+  assert.deepEqual(stale, input.service);
+  // The second timestamp denotes exactly the same instant as the live one.
+  for (const receipt of [older, {...fabricatedBlockedAuthor, attemptedAt: "2026-12-24T01:05:00.125-05:00"}]) {
+    const {updates, skippedCarriedHeartbeats} = preparationHeartbeatPlan(input.service, {...options, carriedHeartbeats: [receipt]});
+    assert.equal(updates.size, 0);
+    assert.deepEqual(skippedCarriedHeartbeats, [{lane: receipt.lane, reason: "not_newer"}]);
+  }
+  const missingTime = {lane: "henry_primary", lastOutcome: "no_op"};
+  const legacy = preparationStatusCandidate(input.service, {...options, heartbeat: missingTime});
+  assert.equal(legacy.lanes.henry_primary.lastAttemptAt, carryTime);
+  for (const carriedHeartbeats of [[missingTime], [{...fabricatedBlockedAuthor, lane: "daily"}],
+    [{...fabricatedBlockedAuthor, buffer: undefined}], [fabricatedBlockedAuthor, fabricatedBlockedAuthor]]) {
+    assert.throws(() => preparationStatusCandidate(input.service, {...options, carriedHeartbeats}), /PREPARATION_HEARTBEAT_INVALID/);
+  }
+  assert.throws(() => preparationStatusCandidate(input.service, {...options, heartbeat: missingTime,
+    carriedHeartbeats: [fabricatedBlockedAuthor]}), /PREPARATION_HEARTBEAT_INVALID/);
+  const futureRun = "2026-12-24T08:00:00Z";
+  const withLaterRun = {...input.service, lastRunAt: futureRun};
+  const next = preparationStatusCandidate(withLaterRun, {...options, heartbeat: {lane: "review", lastOutcome: "no_op"}});
+  assert.equal(next.lastRunAt, futureRun);
+  const timedPublication = preparationStatusCandidate(input.service, {...options,
+    heartbeat: {lane: "review", lastOutcome: "success", attemptedAt: "2026-12-24T07:00:00Z"}});
+  assert.equal(timedPublication.lastRunAt, "2026-12-24T07:00:00Z");
+  assert.equal(timedPublication.lastSuccessAt, timedPublication.lastRunAt);
+  assert.equal(timedPublication.lanes.review.lastSuccessAt, timedPublication.lastRunAt);
+});
+
+test("carried retries retain blocks and carried successes clear only their own eligible incident", async () => {
+  const [, {preparationStatusCandidate, preparationStatusAfterPublication}] = await modules;
+  const {input, horizon, health} = await scenario(10, 8, 8, "2026-12-23T06:05:00Z");
+  const attemptedAt = "2026-12-24T06:45:00Z";
+  const lane = "henry_primary";
+  const recovery = "henry_recovery";
+  const readingId = horizon[0].readingId;
+  const options = {state: "ready", now: carryTime, heartbeat: {lane: "review", lastOutcome: "no_op"}};
+  const blocked = preparationStatusCandidate(input.service, {...options, carriedHeartbeats: [
+    {...fabricatedBlockedAuthor, lastErrorCode: "V2_CANDIDATE_EXHAUSTED", incidentReadingId: readingId},
+    {...fabricatedBlockedAuthor, lane: recovery}]});
+  const retain = preparationStatusCandidate(blocked, {...options, carriedHeartbeats: [
+    {lane, attemptedAt, lastOutcome: "no_op", cleanRun: true}, {lane: recovery, attemptedAt, lastOutcome: "running"}]});
+  assert.equal(retain.lanes[lane].incidentReadingId, readingId);
+  assert.equal(retain.lanes[lane].lastErrorCode, "V2_CANDIDATE_EXHAUSTED");
+  assert.equal(retain.lanes[recovery].lastErrorCode, "V2_SOURCE_PACKET_TOO_LARGE");
+  assert.equal(retain.lanes[recovery].lastAttemptAt, attemptedAt);
+  const success = {lane, attemptedAt, lastOutcome: "success", cleanRun: true};
+  const named = {readingId, status: "ready", henryLayerStatus: "complete"};
+  const unverified = preparationStatusCandidate(blocked, {...options, carriedHeartbeats: [success],
+    verifiedCarriedPublications: new Map([[recovery, named]])});
+  assert.equal(unverified.lanes[lane].lastOutcome, "blocked");
+  const cleared = preparationStatusAfterPublication(blocked, {lane: "review", readingId, named, health, now: carryTime,
+    carriedHeartbeats: [success, {lane: recovery, attemptedAt, lastOutcome: "success"}],
+    verifiedCarriedPublications: new Map([[lane, named]])});
+  assert.equal(cleared.state, "ready");
+  assert.equal(cleared.lanes[lane].lastOutcome, "success");
+  assert.equal(cleared.lanes[lane].incidentReadingId, undefined);
+  assert.equal(cleared.lanes[lane].lastAttemptAt, attemptedAt);
+  assert.equal(cleared.lanes[recovery].lastOutcome, "success");
+  assert.equal(cleared.lanes[lane].lastSuccessAt, undefined);
+  assert.equal(cleared.lanes[recovery].lastSuccessAt, undefined);
+  assert.equal(cleared.lanes.review.lastSuccessAt, carryTime);
+  assert.equal(cleared.lastSuccessAt, carryTime);
+});
+
+test("the CLI stages an invoking receipt plus two carried lanes and reports a stale author receipt", t => {
+  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), "dbr-fabricated-carry-"));
+  t.after(() => fs.rmSync(temporary, {recursive: true, force: true}));
+  const privateRoot = path.join(temporary, "private-content");
+  fs.mkdirSync(privateRoot);
+  const authorTime = new Date(Date.now() - 86400000).toISOString();
+  const manifest = {readings: {"FABRICATED-ONE": {fixturePointer: "FABRICATED UNCHANGED POINTER"}},
+    preparationStatus: {schemaVersion: "preparation-status/v1", state: "running", updatedAt: authorTime,
+      lanes: {henry_recovery: {lastAttemptAt: authorTime, lastOutcome: "success", lastErrorCode: ""}}}};
+  const baseline = path.join(privateRoot, "private-manifest.json");
+  fs.writeFileSync(baseline, JSON.stringify(manifest));
+  for (const [name, receipt] of Object.entries({review: {lane: "review", lastOutcome: "no_op"},
+    primary: {...fabricatedBlockedAuthor, attemptedAt: authorTime},
+    fallback: {lane: "henry_recovery", lastOutcome: "blocked", lastErrorCode: "FABRICATED_STALE", attemptedAt: authorTime}})) {
+    fs.writeFileSync(path.join(temporary, name + ".json"), JSON.stringify(receipt));
+  }
+  const run = spawnSync(process.execPath, [path.resolve(__dirname, "../scripts/prepare-service-status.mjs"),
+    "running", "FABRICATED review wake", "", "--heartbeat", "review.json",
+    "--carry-heartbeat", "primary.json", "--carry-heartbeat", "fallback.json"], {cwd: temporary, encoding: "utf8"});
+  assert.ifError(run.error);
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(JSON.parse(run.stdout), {state: "blocked", candidatePrepared: true, published: false,
+    skippedCarriedHeartbeats: [{lane: "henry_recovery", reason: "not_newer"}]});
+  assert.deepEqual(JSON.parse(fs.readFileSync(baseline)), manifest);
+  const candidate = JSON.parse(fs.readFileSync(path.join(privateRoot, "automation/staging/service-status/manifest-candidate.json")));
+  assert.deepEqual(candidate.readings, manifest.readings);
+  assert.equal(candidate.preparationStatus.lanes.henry_primary.lastAttemptAt, authorTime);
+  assert.equal(candidate.preparationStatus.lanes.review.lastOutcome, "no_op");
+  assert.deepEqual(candidate.preparationStatus.lanes.henry_recovery, manifest.preparationStatus.lanes.henry_recovery);
+});
+
+test("the CLI verifies the named publication before clearing a carried exhausted incident", async t => {
+  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), "dbr-fabricated-carried-incident-"));
+  t.after(() => fs.rmSync(temporary, {recursive: true, force: true}));
+  const writeJson = (file, value) => fs.writeFileSync(path.join(temporary, file), JSON.stringify(value));
+  fs.mkdirSync(path.join(temporary, "private-content"));
+  fs.mkdirSync(path.join(temporary, "config"));
+  const priorTime = new Date(Date.now() - 86400000).toISOString();
+  const attemptedAt = new Date(Date.now() - 60000).toISOString();
+  const {horizon, payload, input} = await scenario(10, 8, 8, priorTime);
+  const reading = horizon[0];
+  const readingId = reading.readingId;
+  const plan = {entries: [reading], planVersion: reading.planVersion};
+  const lane = "henry_primary";
+  input.service.state = "blocked";
+  input.service.lanes[lane] = {lastAttemptAt: priorTime, lastOutcome: "blocked",
+    lastErrorCode: "V2_CANDIDATE_EXHAUSTED", incidentReadingId: readingId};
+  writeJson("private-content/private-manifest.json", {readings: {[readingId]: {}}, preparationStatus: input.service});
+  writeJson("config/pages-pwa-public.json", {schemaVersion: "dbr-pages-public-config/v2", enabled: true,
+    backendWebAppUrl: "https://script.google.com/macros/s/" + "FABRICATED_AUTHOR_INCIDENT_ENDPOINT/exec"});
+  writeJson("private-content/reader-codes.json", [{authorId: "dustin", readerCode: "FABRICATED_AUTHOR_INCIDENT_CODE"}]);
+  writeJson("author.json", {lane, attemptedAt, lastOutcome: "no_op", cleanRun: true});
+  writeJson("review.json", {lane: "review", lastOutcome: "no_op"});
+  writeJson("mock-response.json", {bootstrap: {plan, preparedReadingIds: [readingId]},
+    payloadBatch: {planVersion: plan.planVersion, payloads: {[readingId]: payload(reading)}}});
+  fs.writeFileSync(path.join(temporary, "mock-fetch.cjs"), `
+    const {bootstrap, payloadBatch} = require("./mock-response.json");
+    globalThis.fetch = async (_url, {body}) => {
+      const data = body.get("method") === "getBootstrapData" ? bootstrap : payloadBatch;
+      const response = {channel: "dbr-rpc-response/v1", requestId: body.get("request_id"),
+        responseNonce: body.get("response_nonce"), ok: true, result: {ok: true, data}};
+      const escaped = JSON.stringify(JSON.stringify(response)).slice(1, -1);
+      return {ok: true, url: "https://script.googleusercontent.com/macros/echo",
+        text: async () => 'window.top.postMessage(' + escaped + ',"https://dcr-cmyk648.github.io");'};
+    };`);
+  const run = spawnSync(process.execPath, ["--require", "./mock-fetch.cjs",
+    path.resolve(__dirname, "../scripts/prepare-service-status.mjs"), "running", "FABRICATED review wake", "",
+    "--heartbeat", "review.json", "--carry-heartbeat", "author.json"], {cwd: temporary, encoding: "utf8"});
+  assert.ifError(run.error);
+  assert.equal(run.status, 0, run.stderr);
+  const candidatePath = path.join(temporary, "private-content/automation/staging/service-status/manifest-candidate.json");
+  const status = JSON.parse(fs.readFileSync(candidatePath)).preparationStatus;
+  assert.equal(status.state, "running");
+  assert.deepEqual(status.lanes[lane], {lastAttemptAt: attemptedAt, lastOutcome: "no_op", lastErrorCode: ""});
+});

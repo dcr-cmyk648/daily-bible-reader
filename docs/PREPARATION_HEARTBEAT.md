@@ -19,8 +19,8 @@ sharing change, runtime model call, or out-of-band alert is introduced.
   WO-1 uses `henry_primary`/`henry_recovery` regardless of historical Spark/Luna
   automation names; unavailable models use `V2_AUTHOR_MODEL_UNAVAILABLE`.
 - `hasUnresolvedLaneError`: server-derived shared boolean when a sanitized lane
-  remains blocked or errored. It carries no owner diagnostics. Fresh global
-  timestamps/full content cannot hide it from either reader.
+  remains blocked or errored. It carries no owner diagnostics. The reader uses the
+  flag to determine severity when it already has an alert condition.
 - `blockerRequiresResolution`: retains an existing legacy global blocker whose
   owning lane is unknown. Normal heartbeats cannot clear it on later wakes.
 - `buffer`: `service-buffer/v1` from authenticated `service:live-health`, including
@@ -75,8 +75,13 @@ lane receipt may resolve its own error; it cannot resolve another lane's error.
 Legacy global blockers require explicit `--resolve-blocker` only after the manager
 has verified their correction/approval. That flag cannot clear unresolved lane
 receipts. A heartbeat without lane attribution never clears an existing blocker.
+An approval-review `TIMEOUT` leaves the review undecided and may be resubmitted
+once in the same wake. A real denial blocks until the owner decides.
 
 ## One reader decision
+
+The owner approved the quieter reader alert on December 26, 2026. The frontend
+release is prepared locally. See [service authority](SERVICE_AUTHORITY.md#approved-reader-alert-rule).
 
 `evaluatePreparationReadiness` always considers today's scheduled reading through
 T+7, independent of the selected calendar date. It intersects manifest membership,
@@ -86,22 +91,26 @@ manifest entry or a measured Henry gap. An unknown/unmeasured Henry layer cannot
 count as complete. Buffer reading IDs remain useful as the horizon moves; the
 new entering day stays unknown until it has real evidence.
 
-Complete future days are the contiguous complete prefix after today, consistent
-with `service-buffer/v1`. Complete means devotional plus full reviewed Henry
-layer (book overview on introduction days), never a fallback link. Green requires
-the complete actual remaining window, up to seven future days, and heartbeat age
-below 30 hours. Any remaining complete-window gap or measured fallback is amber
-unless a red condition applies. Zero to two future days, missing today/tomorrow,
-stale or unknown heartbeat, and explicit operational blocks are red. Thresholds
-cap at the actual remaining plan length for its terminal window; a fully complete
-shorter window stays green. A `ready` label cannot suppress an independently
-measured shortfall.
+Complete future days are counted from the contiguous complete prefix beginning
+today, consistent with `service-buffer/v1`. Completeness requires the devotional
+and the full reviewed Henry layer where applicable. A full-commentary link still
+counts as Henry debt. The alert appears when today's or tomorrow's devotional or
+required Henry layer is missing, fewer than four complete future days are ready,
+the heartbeat is at least 30 hours old or unknown, or a decision is required.
+The future-day target is capped at the number of scheduled future readings in the
+window. With no scheduled readings, only `approval_required` shows an alert.
+
+A missing devotional or required Henry layer today or tomorrow and a stale or
+unknown heartbeat are urgent. A short buffer is urgent when it has fewer than
+three complete future days or a blocked or errored lane. Approval stays visible
+until updated. `ready` does not clear an independently measured shortfall.
 
 Both calendar and payload-download renders call this evaluator. Resume/reopen
 recalculates heartbeat age even when the calendar date is unchanged. The notice
-stays below the calendar and above Downloaded data. Dustin gets counts, fallback
-explanation and bounded lane codes; Shane gets the short condition without
-operational details. Explicit blocked/approval status stays red until updated.
+appears in the header status panel. Dustin gets counts, fallback
+explanation and bounded lane codes. Shane gets the short condition without
+operational details. The service retains blocked lane receipts even while the
+reader stays quiet.
 
 ## Manager activation requirements
 

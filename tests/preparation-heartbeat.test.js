@@ -10,11 +10,12 @@ const core = require("../app/shared/server-core.js");
 const {preparationFixture} = require("./helpers/preparation-fixture.js");
 const modules = Promise.all([import("../scripts/lib/service-buffer.mjs"), import("../scripts/lib/preparation-status.mjs")]);
 
-async function scenario(day, devotionalCount, completeCount, lastRunAt) {
+async function scenario(day, devotionalCount, completeCount, lastRunAt, month = "10") {
   const {entries, payload, fallback} = preparationFixture();
-  const start = day - 6;
+  const start = month === "10" ? day - 6 : 0;
   const horizon = entries.slice(start, start + 8);
-  const health = {status: devotionalCount === 8 ? "ready" : "not_ready", effectiveDate: `2026-10-${String(day).padStart(2, "0")}`,
+  const effectiveDate = `2026-${month}-${String(day).padStart(2, "0")}`;
+  const health = {status: devotionalCount === 8 ? "ready" : "not_ready", effectiveDate,
     readingIds: horizon.map(e => e.readingId), target: 8,
     missingPreparedReadingIds: horizon.slice(devotionalCount).map(e => e.readingId),
     currentHorizonHenryLayer: {status: completeCount === 8 ? "complete" : "debt",
@@ -28,7 +29,7 @@ async function scenario(day, devotionalCount, completeCount, lastRunAt) {
   const preparedIds = new Set(horizon.slice(0, devotionalCount).map(e => e.readingId));
   const payloads = new Map(horizon.slice(0, devotionalCount).map((e, i) => [e.readingId, i < completeCount ? payload(e) : fallback(e)]));
   const input = {entries, schedule: {status: "active", calendarDayIndex: start + 1}, preparedIds, payloads,
-    service: core.preparationServiceStatus({preparationStatus: service}, {authorId: "dustin"}), now: Date.parse(`2026-10-${String(day).padStart(2, "0")}T16:00:00Z`)};
+    service: core.preparationServiceStatus({preparationStatus: service}, {authorId: "dustin"}), now: Date.parse(`${effectiveDate}T16:00:00Z`)};
   return {input, readiness: app.evaluatePreparationReadiness(input), payload, horizon, health};
 }
 
@@ -44,9 +45,9 @@ function rendered(readiness, service, owner = true) {
   return notice;
 }
 
-test("fabricated October 6/8/10 windows render amber/red/red and name the actual stale/fallback condition", async () => {
+test("October fixtures render quiet/red/red and describe actual stale and fallback conditions", async () => {
   for (const [day, devotional, complete, heartbeat, severity] of [
-    [6, 8, 5, "2026-10-05T20:00:00Z", "warning"],
+    [6, 8, 5, "2026-10-05T20:00:00Z", "green"],
     [8, 8, 3, "2026-10-07T20:00:00Z", "critical"],
     [10, 3, 0, "2026-10-05T19:00:00Z", "critical"]
   ]) {
@@ -56,6 +57,10 @@ test("fabricated October 6/8/10 windows render amber/red/red and name the actual
     assert.equal(readiness.henryMissingCount, devotional - complete);
     const notice = rendered(readiness, input.service);
     assert.equal(notice.key, "preparation");
+    if (severity === "green") {
+      assert.equal(notice.message, "");
+      continue;
+    }
     assert.equal(notice.urgent, severity === "critical");
     assert.match(notice.message, /Verse-by-verse commentary missing/);
     assert.match(notice.message, /full-commentary links/);
@@ -66,10 +71,9 @@ test("fabricated October 6/8/10 windows render amber/red/red and name the actual
   }
 });
 
-test("green needs the complete actual horizon and a fresh heartbeat; a ready receipt cannot suppress debt", async () => {
+test("a fresh heartbeat is required even with a complete horizon", async () => {
   const {input} = await scenario(10, 8, 6, "2026-10-10T05:00:00Z");
-  // Any fallback remains amber, even when five complete future days remain.
-  assert.equal(app.evaluatePreparationReadiness(input).state, "warning");
+  assert.equal(app.evaluatePreparationReadiness(input).state, "green");
   input.service.buffer.henryGaps = []; input.service.buffer.fallbackReadingIds = [];
   input.payloads = new Map(input.entries.slice(4, 12).map(e => [e.readingId, preparationFixture().payload(e)]));
   assert.equal(app.evaluatePreparationReadiness(input).state, "green");
@@ -80,38 +84,165 @@ test("green needs the complete actual horizon and a fresh heartbeat; a ready rec
   assert.equal(app.evaluatePreparationReadiness(input).state, "critical");
 });
 
-test("seven of eight published studies stay amber even when every downloaded payload is complete", async () => {
+test("December incident replay uses the measured buffers and heartbeat dates for both readers", async () => {
+  // Use manager-supplied dates and counts with fabricated readings and lane details.
+  for (const [day, future, lastRun, alert] of [
+    [7, 7, "2026-12-04T16:00:00Z", true],
+    [10, 4, "2026-12-10T10:00:00Z", false],
+    [17, 6, "2026-12-17T10:00:00Z", false],
+    [24, 5, "2026-12-24T10:00:00Z", false],
+    [26, 6, "2026-12-26T10:00:00Z", false]
+  ]) {
+    const {input} = await scenario(day, 8, future + 1, lastRun, "12");
+    const service = {...input.service, state: "blocked", lanes: {henry_primary: {
+      lastAttemptAt: lastRun, lastOutcome: "error", lastErrorCode: "FABRICATED_AUTHOR_ERROR"
+    }}};
+    for (const authorId of ["dustin", "shane"]) {
+      const shared = core.preparationServiceStatus({preparationStatus: service}, {authorId});
+      const readiness = app.evaluatePreparationReadiness({...input, service: shared});
+      assert.equal(readiness.completeFutureDays, future, `Dec ${day} ${authorId}`);
+      const notice = rendered(readiness, shared, authorId === "dustin");
+      assert.equal(Boolean(notice.message), alert, `Dec ${day} ${authorId}`);
+      if (alert) {
+        assert.equal(notice.urgent, true);
+        assert.match(notice.title, /Dec 4/);
+        assert.equal(notice.message.includes("FABRICATED_AUTHOR_ERROR"), authorId === "dustin");
+        assert.doesNotMatch(notice.message, /material is unavailable/);
+      }
+    }
+  }
+});
+
+test("three future days, missing today or tomorrow, unknown heartbeat, and approval each alert both readers", async () => {
+  const lastRun = "2026-12-26T10:00:00Z";
+  const {input, horizon} = await scenario(26, 8, 8, lastRun, "12");
+  const {input: three} = await scenario(26, 8, 4, lastRun, "12");
+  const missingToday = new Set(input.preparedIds);
+  missingToday.delete(horizon[0].readingId);
+  const missingTomorrow = new Set(input.preparedIds);
+  missingTomorrow.delete(horizon[1].readingId);
+  for (const [candidate, condition] of [
+    [three, /commentary/],
+    [{...input, preparedIds: missingToday}, /Today's study is unavailable/],
+    [{...input, preparedIds: missingTomorrow}, /Tomorrow's study is unavailable/],
+    [{...input, service: {...input.service, lastRunAt: undefined}}, /heartbeat is unavailable/],
+    [{...input, service: {...input.service, state: "approval_required"}}, /approval/i]
+  ]) {
+    for (const authorId of ["dustin", "shane"]) {
+      const service = core.preparationServiceStatus({preparationStatus: candidate.service}, {authorId});
+      const notice = rendered(app.evaluatePreparationReadiness({...candidate, service}), service, authorId === "dustin");
+      assert.match(notice.title + " " + notice.message, condition);
+      if (authorId === "shane") assert.doesNotMatch(notice.message, /FABRICATED private|FABRICATED owner|BibleApp Manager/);
+    }
+  }
+});
+
+test("a manifest gap remains measured but quiet when six future days are complete", async () => {
   const {input, payload, horizon} = await scenario(10, 7, 7, "2026-10-10T05:00:00Z");
   input.payloads = new Map(horizon.map(entry => [entry.readingId, payload(entry)]));
   const readiness = app.evaluatePreparationReadiness(input);
   assert.equal(readiness.completeFutureDays, 6);
   assert.equal(readiness.futureTarget, 7);
   assert.equal(readiness.devotionalMissingCount, 1);
-  assert.equal(readiness.state, "warning");
+  assert.equal(readiness.state, "green");
   const owner = rendered(readiness, input.service);
-  assert.equal(owner.urgent, false);
-  assert.match(owner.message, /1 of 8 studies unavailable/);
+  assert.equal(owner.message, "");
   const shared = rendered(readiness, input.service, false);
-  assert.equal(shared.urgent, false);
-  assert.match(shared.message, /upcoming study buffer is incomplete/);
+  assert.equal(shared.message, "");
 });
 
-test("a fully complete shorter end-of-plan window is green without demanding seven nonexistent future days", () => {
-  const {entries, payload} = preparationFixture();
-  for (const count of [1, 2, 3, 7]) {
-    const horizon = entries.slice(-count);
-    const service = {state: "running", lastRunAt: "2026-10-10T05:00:00Z"};
-    const readiness = app.evaluatePreparationReadiness({entries,
-      schedule: {status: "active", calendarDayIndex: horizon[0].dayIndex},
-      preparedIds: new Set(horizon.map(entry => entry.readingId)),
-      payloads: new Map(horizon.map(entry => [entry.readingId, payload(entry)])),
-      service, now: Date.parse("2026-10-10T15:00:00Z")});
+test("zero scheduled readings stay quiet unless approval is required", () => {
+  const now = Date.parse("2026-12-26T16:00:00Z");
+  const stale = {state: "ready", lastRunAt: "2026-12-24T10:00:00Z"};
+  const {entries} = preparationFixture();
+  for (const window of [{}, {entries, schedule: {status: "pilot_complete"}}]) {
+    for (const [service, severity] of [
+      [null, "green"], [stale, "green"], [{...stale, state: "approval_required"}, "critical"]
+    ]) {
+      const readiness = app.evaluatePreparationReadiness({...window, service, now});
+      assert.equal(readiness.target, 0);
+      assert.equal(readiness.state, severity);
+      for (const owner of [true, false]) {
+        const notice = app.preparationNotice(readiness, service, owner);
+        if (severity === "green") assert.equal(notice, null);
+        else assert.equal(notice.title, "Study preparation needs approval");
+      }
+    }
+  }
+});
+
+function remainingPlan(count) {
+  const {entries, payload, fallback} = preparationFixture();
+  const horizon = entries.slice(-count);
+  const service = {state: "running", lastRunAt: "2026-12-26T10:00:00Z"};
+  const input = {entries, schedule: {status: "active", calendarDayIndex: horizon[0].dayIndex},
+    preparedIds: new Set(horizon.map(entry => entry.readingId)),
+    payloads: new Map(horizon.map(entry => [entry.readingId, payload(entry)])),
+    service, now: Date.parse("2026-12-26T16:00:00Z")};
+  return {input, last: horizon.at(-1), fallback};
+}
+
+test("a complete remaining plan stays quiet even with fewer than four future readings", () => {
+  for (const count of [1, 2, 3, 4, 7]) {
+    const {input} = remainingPlan(count);
+    const readiness = app.evaluatePreparationReadiness(input);
     assert.equal(readiness.target, count);
     assert.equal(readiness.futureTarget, count - 1);
     assert.equal(readiness.completeFutureDays, count - 1);
     assert.equal(readiness.state, "green");
-    assert.equal(app.preparationNotice(readiness, service, true), null);
+    for (const owner of [true, false]) {
+      assert.equal(app.preparationNotice(readiness, input.service, owner), null);
+    }
   }
+});
+
+test("a required Henry gap alerts for today or tomorrow at the end of the plan", () => {
+  for (const [count, day] of [[1, "Today"], [2, "Tomorrow"]]) {
+    for (const evidence of ["payload", "heartbeat"]) {
+      const {input, last, fallback} = remainingPlan(count);
+      if (evidence === "payload") {
+        input.payloads.set(last.readingId, fallback(last));
+      } else {
+        input.payloads.clear();
+        input.service.buffer = {effectiveDate: "2026-12-26", measurementComplete: true,
+          readingIds: input.entries.slice(-count).map(entry => entry.readingId),
+          devotionalGaps: [], henryGaps: [last.readingId], fallbackReadingIds: []};
+      }
+      const readiness = app.evaluatePreparationReadiness(input);
+      assert.equal(readiness.consecutiveReady, count, `${day} devotional remains ready (${evidence})`);
+      assert.equal(readiness.nextGapEntry, last);
+      assert.equal(readiness.state, "critical", `${day} Henry gap (${evidence})`);
+      for (const owner of [true, false]) {
+        const notice = app.preparationNotice(readiness, input.service, owner);
+        assert.match(notice.message, new RegExp(`${day}'s verse-by-verse commentary is unavailable`));
+      }
+    }
+  }
+});
+
+test("missing Henry or devotional content still alerts with four readings left", () => {
+  for (const gap of ["henry", "devotional"]) {
+    const {input, last, fallback} = remainingPlan(4);
+    if (gap === "henry") input.payloads.set(last.readingId, fallback(last));
+    else input.preparedIds.delete(last.readingId);
+    const readiness = app.evaluatePreparationReadiness(input);
+    assert.equal(readiness.completeFutureDays, 2);
+    assert.equal(readiness.nextGapEntry, last);
+    assert.equal(readiness.state, "critical");
+    for (const owner of [true, false]) {
+      assert.equal(app.preparationNotice(readiness, input.service, owner).state, "critical");
+    }
+  }
+});
+
+test("a stale heartbeat still alerts on a complete short plan without a buffer message", () => {
+  const {input} = remainingPlan(4);
+  input.service.lastRunAt = "2026-12-24T10:00:00Z";
+  const readiness = app.evaluatePreparationReadiness(input);
+  assert.equal(readiness.state, "critical");
+  const notice = app.preparationNotice(readiness, input.service, false);
+  assert.match(notice.message, /hasn't run since Dec 24/);
+  assert.doesNotMatch(notice.message, /Fewer than four/);
 });
 
 test("preparation counts a devotional book introduction and only requires Henry for chapters", async () => {
@@ -254,7 +385,7 @@ test("bootstrap exposes shared liveness without owner details and recomputes inf
   assert.equal(core.preparationServiceStatus({preparationStatus: input.service}, {authorId: "outsider"}), null);
 });
 
-test("a daily no-op preserves another lane's blocker and both readers stay red with full content/fresh heartbeat", async () => {
+test("a daily no-op preserves another lane's blocker and both readers stay quiet with full content/fresh heartbeat", async () => {
   const [, {preparationStatusCandidate}] = await modules;
   const {input} = await scenario(10, 8, 8, "2026-10-10T05:00:00Z");
   input.service.state = "blocked";
@@ -268,8 +399,9 @@ test("a daily no-op preserves another lane's blocker and both readers stay red w
     const service = core.preparationServiceStatus({preparationStatus: {...next, state: "ready"}}, {authorId});
     assert.equal(service.hasUnresolvedLaneError, true);
     const readiness = app.evaluatePreparationReadiness({...input, service});
-    assert.equal(readiness.state, "critical");
-    assert.equal(app.preparationNotice(readiness, service, authorId === "dustin").state, "critical");
+    assert.equal(readiness.blocked, true);
+    assert.equal(readiness.state, "green");
+    assert.equal(app.preparationNotice(readiness, service, authorId === "dustin"), null);
   }
   const sameLaneNoOp = preparationStatusCandidate(next, {state: "running", now: "2026-10-10T15:30:00Z", heartbeat: {lane: "henry_primary", lastOutcome: "no_op"}});
   assert.equal(sameLaneNoOp.lanes.henry_primary.lastErrorCode, "V2_AUTHOR_MODEL_UNAVAILABLE");

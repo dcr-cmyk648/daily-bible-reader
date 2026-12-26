@@ -1,3 +1,21 @@
+## 2026-12-26 — Quieter reader alert release prepared
+
+The owner said “I approve it” on December 26 for the overnight Henry launcher
+and timeout fix and the quieter reader alert. An approval-review `TIMEOUT`
+leaves the review undecided and may be resubmitted once in the same wake. A real
+denial blocks until the owner decides.
+
+The alert includes a missing devotional or required Henry layer today or tomorrow,
+a short complete-study buffer, a heartbeat at least 30 hours old or unknown, and
+an explicit owner decision. A blocked lane with adequate coverage and a fresh
+heartbeat stays recorded. A complete short end-of-plan window stays quiet.
+
+Stage 1 prepared frontend `28de5aaf0eb27aab` and PWA `645b4284458c8f22` in the
+isolated worktree. The live reader still uses frontend `fc8f0d2df140fa90` and PWA
+`e9d6093b28c0552b`, which are the rollback releases. The install URL and Apps
+Script version-23 rollback are preserved. The manager owns release delivery and
+the separate Henry launcher cutover.
+
 ## 2026-12-24 — Henry author heartbeat delivery staged
 
 The recorder timestamps terminal Henry receipts. The status writer can carry

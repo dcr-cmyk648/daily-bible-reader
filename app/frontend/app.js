@@ -2890,17 +2890,23 @@
       Object.values(service.lanes || {}).some(row => ["blocked", "error"].includes(row.lastOutcome))));
     const fallbackCount = rows.filter(row => row.fallback).length;
     const futureTarget = Math.max(0, rows.length - 1);
-    const red = blocked || !heartbeatKnown || heartbeatStale ||
-      consecutiveReady < Math.min(2, rows.length) || completeFutureDays < Math.min(3, futureTarget);
+    const todayMissing = rows[0]?.devotional === false;
+    const tomorrowMissing = rows[1]?.devotional === false;
+    const todayHenryMissing = rows[0]?.henryMissing === true;
+    const tomorrowHenryMissing = rows[1]?.henryMissing === true;
+    const shortBuffer = completeFutureDays < Math.min(4, futureTarget);
+    const red = service?.state === "approval_required" || (rows.length > 0 && (!heartbeatKnown || heartbeatStale ||
+      todayMissing || tomorrowMissing || todayHenryMissing || tomorrowHenryMissing ||
+      (shortBuffer && (blocked || completeFutureDays < 3))));
     return {target: rows.length, consecutiveReady, completeConsecutiveReadings, completeFutureDays, futureTarget,
       devotionalMissingCount: rows.filter(row => !row.devotional).length,
       henryMissingCount: rows.filter(row => row.henryMissing).length, fallbackCount,
       heartbeatKnown, heartbeatAt: heartbeatKnown ? heartbeatAt : null, heartbeatAgeHours, heartbeatStale, blocked,
+      todayMissing, tomorrowMissing, todayHenryMissing, tomorrowHenryMissing,
       nextGapEntry: rows.find(row => !row.complete)?.entry || null,
       nextGapReport: rows.find(row => !row.complete)?.report || null,
       readyThroughEntry: consecutiveReady ? horizon[consecutiveReady - 1] : null,
-      state: rows.length === 0 ? "green" : red ? "critical" :
-        completeFutureDays < futureTarget || fallbackCount ? "warning" : "green"};
+      state: red ? "critical" : shortBuffer ? "warning" : "green"};
   }
 
   function publicationReadiness(entries, schedule, preparedIds, service, now) {
@@ -3828,26 +3834,31 @@
   }
 
   function preparationNotice(readiness, service, owner) {
-    const blocked = service && (["approval_required", "blocked"].includes(service.state) || service.blockerRequiresResolution || service.hasUnresolvedLaneError ||
-      Object.values(service.lanes || {}).some(row => ["blocked", "error"].includes(row.lastOutcome)));
-    if (!blocked && (!readiness || readiness.target === 0 || readiness.state === "green")) return null;
+    const approval = service?.state === "approval_required";
+    if (!approval && (!readiness || readiness.state === "green")) return null;
     const date = value => new Date(value).toLocaleDateString("en-US", {month: "short", day: "numeric", timeZone: "America/Detroit"});
     const messages = [];
     let title = "Study preparation needs attention";
-    if (blocked) {
-      title = service.state === "approval_required" ? "Study preparation needs approval" : "Study preparation is blocked";
+    if (approval || readiness?.blocked) {
+      if (approval) title = "Study preparation needs approval";
+      else if (owner) title = "A preparation problem was reported";
       if (owner) messages.push(service.summary, service.action,
-        service.state === "approval_required" ? "Open BibleApp Manager in Codex to review and approve the request." : "",
-        "Status recorded " + new Date(service.updatedAt).toLocaleString("en-US", {timeZone: "America/Detroit"}) + ".");
-      else messages.push("Preparation has stopped. Some upcoming study material is unavailable.");
+        approval ? "Open BibleApp Manager in Codex to review and approve the request." : "",
+        Number.isFinite(Date.parse(service.updatedAt))
+          ? "Status recorded " + new Date(service.updatedAt).toLocaleString("en-US", {timeZone: "America/Detroit"}) + "." : "");
+      else messages.push(approval ? "An approval is needed to continue preparation." : "A preparation problem was reported.");
     }
-    if (readiness && readiness.target) {
+    if (readiness) {
+      if (readiness.todayMissing) messages.push("Today's study is unavailable.");
+      if (readiness.todayHenryMissing) messages.push("Today's verse-by-verse commentary is unavailable.");
+      if (readiness.tomorrowMissing) messages.push("Tomorrow's study is unavailable.");
+      if (readiness.tomorrowHenryMissing) messages.push("Tomorrow's verse-by-verse commentary is unavailable.");
       if (readiness.heartbeatStale) {
-        title = "Preparation hasn't run since " + date(readiness.heartbeatAt);
+        if (!approval) title = "Preparation hasn't run since " + date(readiness.heartbeatAt);
         messages.push("Preparation hasn't run since " + date(readiness.heartbeatAt) + ".");
       } else if (!readiness.heartbeatKnown) messages.push("Preparation heartbeat is unavailable; recent service activity cannot be confirmed.");
       if (owner) {
-        messages.push(readiness.completeFutureDays + " complete future days available (devotional plus Henry layer).");
+        if (readiness.target) messages.push(readiness.completeFutureDays + " complete future days available (devotional plus Henry layer).");
         if (readiness.devotionalMissingCount) messages.push(readiness.devotionalMissingCount + " of " + readiness.target + " studies unavailable in today's eight-day window.");
         if (readiness.henryMissingCount) messages.push("Verse-by-verse commentary missing for " + readiness.henryMissingCount + " of " + readiness.target + " readings.");
         if (readiness.fallbackCount) messages.push(readiness.fallbackCount + " readings retain full-commentary links; condensed verse layers are pending.");
@@ -3856,14 +3867,14 @@
         for (const [lane, row] of Object.entries(service && service.lanes || {})) {
           messages.push(lane.replaceAll("_", " ") + ": " + row.lastOutcome.replaceAll("_", " ") + (row.lastErrorCode ? " (" + row.lastErrorCode + ")" : "") + ".");
         }
-      } else if (!blocked) {
+      } else if (readiness.completeFutureDays < Math.min(4, readiness.futureTarget)) {
         messages.push(readiness.fallbackCount || readiness.henryMissingCount
           ? "Some verse commentary is unavailable; full-commentary links remain where provided."
-          : "The upcoming study buffer is incomplete.");
+          : "Fewer than four complete future study days are available.");
       }
     }
     return {title, message: messages.filter(Boolean).join(" "),
-      state: blocked && owner && service.state === "approval_required" ? "approval" : blocked ? "critical" : readiness.state};
+      state: approval ? (owner ? "approval" : "critical") : readiness.state};
   }
 
   function renderContentReadiness(readiness) {

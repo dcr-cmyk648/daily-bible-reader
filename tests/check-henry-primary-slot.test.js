@@ -30,7 +30,7 @@ test('a missed wake requires the scheduler to have moved past the primary slot',
 });
 
 test('approval denial, unresolved activation, or a changed schedule stops catch-up', () => {
-  for (const gate of ['approval_denied', 'activation_pending', 'blocked', undefined]) {
+  for (const gate of ['approval_denied', 'approval_timeout', 'activation_pending', 'blocked', undefined]) {
     assert.equal(check({ gate }), 'primary_gate_unverified');
   }
   assert.equal(check({ definition: { ...definition, status: 'PAUSED' } }), 'primary_gate_unverified');

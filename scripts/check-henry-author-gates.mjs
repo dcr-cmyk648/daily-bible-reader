@@ -14,6 +14,8 @@ const marker = /^HENRY_AUTHOR_GATE (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1
 const failureCode = /^[A-Z][A-Z0-9_]{0,79}$/;
 const sha256 = /^[a-f0-9]{64}$/;
 const bindingFailure = 'V2_TRANSPORT_PREFLIGHT_RECEIPT_INVALID';
+const approvalTimeout = 'HENRY_AUTHOR_APPROVAL_TIMEOUT';
+const approvalDenied = 'HENRY_AUTHOR_APPROVAL_DENIED';
 const priorInstructions = 'The following earlier instructions retain their unchanged safety, ownership and scope rules.';
 const dispatchCommand = /^& '[^']+' '(?<launcher>[^']+)' 'author-run' '--lane' '(?<lane>spark|luna)' '--max-readings' '\d+' '--codex-executable' '(?<executable>[^']+)' '--preflight-receipt' '(?<id>[a-f0-9]{64})' '--preflight-receipt-sha256' '(?<hash>[a-f0-9]{64})'$/;
 const bindingCommand = /^& '[^']+' '[^']+' '--check-binding' '(?<receipt>[^']+)' '(?<hash>[a-f0-9]{64})' '(?<executable>[^']+)'$/;
@@ -23,18 +25,30 @@ const readingIdPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{2,159}$/;
 
 function gateEvents(memory, now) {
   return [...memory.matchAll(marker)]
-    .map(([, stamp, state, code]) => ({ at: Date.parse(stamp), state: state ?? 'blocked', reason: code ?? state }))
+    .map(([, stamp, state, code]) => ({ at: Date.parse(stamp),
+      state: code === approvalTimeout ? 'approval_timeout' : state ?? 'blocked', reason: code ?? state }))
     .filter(({ at }) => Number.isFinite(at) && at <= now)
     .sort((a, b) => a.at - b.at);
 }
 
 export function latestAuthorGate(memory, now) {
-  return gateEvents(memory, now).at(-1)?.state;
+  return currentGate(gateEvents(memory, now))?.state;
+}
+
+function currentGate(events) {
+  const latest = events.at(-1);
+  if (latest?.state !== 'approval_timeout') return latest;
+  // A timeout provides no evidence that an existing denial was resolved.
+  for (const event of events.slice(0, -1).reverse()) {
+    if (event.state === 'verified') break;
+    if (event.state === 'approval_denied' || event.reason === approvalDenied) return event;
+  }
+  return latest;
 }
 
 export function overdueAuthorGate(memory, now) {
   const events = gateEvents(memory, now);
-  const latest = events.at(-1);
+  const latest = currentGate(events);
   let since = null;
   for (const { at, state } of events) {
     if (state === 'verified') since = null;
@@ -117,7 +131,7 @@ export async function authorBindingError({ receiptPath, receiptSha256, executabl
 
 const sameAbsolutePath = (actual, expected) => path.isAbsolute(actual) && path.resolve(actual) === path.resolve(expected);
 
-function promptBinding(prompt, expectedLanes, runtimeRoot, executable) {
+async function promptBinding(prompt, expectedLanes, runtimeRoot, executable) {
   const allLines = prompt?.split(/\r?\n/) ?? [];
   const boundary = allLines.findIndex(line => line.startsWith(priorInstructions));
   if (boundary < 0) return null;
@@ -127,6 +141,22 @@ function promptBinding(prompt, expectedLanes, runtimeRoot, executable) {
   const dispatches = lines.filter(line => /^& .* (?:'author-run'|author-run)(?: |$)/.test(line))
     .map(line => line.match(dispatchCommand)?.groups);
   const guards = lines.filter(line => /^& .* (?:'--check-binding'|--check-binding)(?: |$)/.test(line));
+  const workdirs = lines.filter(line => line.startsWith('Henry launcher workdir:'));
+  const fixedCommands = lines.filter(line => /^& .*run-henry-author-lane\.mjs/.test(line));
+  if (workdirs.length || fixedCommands.length) {
+    if (workdirs.length !== 1 || fixedCommands.length !== expectedLanes.length || dispatches.length || guards.length) return null;
+    const { authorLanes, launchScript, loadHenryAuthorLaunch, verifyHenryAuthorChecker, verifyHenryAuthorRuntime,
+      verifyHenryAuthorRecorder } = await import('./lib/henry-author-launch-config.mjs');
+    const bundleRoot = workdirs[0].slice('Henry launcher workdir: '.length);
+    if (!path.isAbsolute(bundleRoot)) return null;
+    const config = await loadHenryAuthorLaunch(path.resolve(bundleRoot));
+    const lanes = Object.keys(authorLanes);
+    if (!sameAbsolutePath(config.runtimeRoot, runtimeRoot) || !sameAbsolutePath(config.executable, executable) ||
+        !fixedCommands.every((command, index) =>
+          command === `& '${config.node}' './${launchScript}' '${lanes.find(lane => authorLanes[lane] === expectedLanes[index])}'`)) return null;
+    await Promise.all([verifyHenryAuthorChecker(config), verifyHenryAuthorRecorder(config), verifyHenryAuthorRuntime(config)]);
+    return { receiptPath: config.receiptPath, receiptSha256: config.receiptSha256, executable, bundleRoot: path.resolve(bundleRoot) };
+  }
   const guard = guards.length === 1 && guards[0].match(bindingCommand)?.groups;
   const first = dispatches[0];
   if (!first || !guard || dispatches.length !== expectedLanes.length) return null;
@@ -153,9 +183,9 @@ export async function currentAuthorBindingError({ schedulerPath, runtimeRoot, ex
     } finally {
       scheduler.close();
     }
-    const [primary, fallback] = ids.map((id, index) =>
-      promptBinding(prompts.get(id), index === 0 ? ['spark'] : ['spark', 'luna'], runtimeRoot, executable));
-    if (!primary || !fallback || primary.receiptPath !== fallback.receiptPath ||
+    const [primary, fallback] = await Promise.all(ids.map((id, index) =>
+      promptBinding(prompts.get(id), index === 0 ? ['spark'] : ['spark', 'luna'], runtimeRoot, executable)));
+    if (!primary || !fallback || primary.bundleRoot !== fallback.bundleRoot || primary.receiptPath !== fallback.receiptPath ||
         primary.receiptSha256 !== fallback.receiptSha256) return bindingFailure;
     return authorBindingError(primary);
   } catch {

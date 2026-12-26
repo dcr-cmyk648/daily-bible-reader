@@ -56,6 +56,25 @@ test('a named receipt failure alerts immediately and blocks fallback catch-up un
   assert.equal(latestAuthorGate(recovered, now), 'verified');
 });
 
+test('an approval timeout is a deferral and does not overwrite a real denial', async () => {
+  const { latestAuthorGate, overdueAuthorGate } = await modulePromise;
+  const stamp = '2026-01-04T06:00:00.000Z';
+  const timeout = `HENRY_AUTHOR_GATE ${stamp} blocked HENRY_AUTHOR_APPROVAL_TIMEOUT`;
+  assert.equal(latestAuthorGate(timeout, Date.parse(stamp)), 'approval_timeout');
+  assert.equal(overdueAuthorGate(timeout, Date.parse(stamp)), null);
+  assert.deepEqual(overdueAuthorGate(timeout, Date.parse('2026-01-05T06:00:01Z')),
+    {since: stamp, reason: 'HENRY_AUTHOR_APPROVAL_TIMEOUT'});
+  for (const denial of ['approval_denied', 'blocked HENRY_AUTHOR_APPROVAL_DENIED']) {
+    const memory = `HENRY_AUTHOR_GATE ${started} ${denial}\n${timeout}`;
+    assert.equal(latestAuthorGate(memory, Date.parse(stamp)), denial.split(' ')[0]);
+    assert.deepEqual(overdueAuthorGate(memory, Date.parse(stamp)),
+      {since: started, reason: denial.split(' ').at(-1)});
+  }
+  const verified = timeout + '\nHENRY_AUTHOR_GATE 2026-01-04T07:00:00Z verified';
+  assert.equal(latestAuthorGate(verified, Date.parse('2026-01-04T07:00:00Z')), 'verified');
+  assert.equal(overdueAuthorGate(verified, Date.parse('2026-01-05T09:00:00Z')), null);
+});
+
 test('author lane receipts follow the terminal run and retain exact blocker codes', async () => {
   const { authorRunReceipt } = await modulePromise;
   const pipeline = 'mhc-evidence-author/v2';

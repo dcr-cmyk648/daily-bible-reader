@@ -13,7 +13,7 @@ for(const lane of ['spark','luna'])test(`fabricated ${lane} CLI rejects ambiguou
   const runner=await readFile(fileURLToPath(new URL('../scripts/mhc-native-runner.mjs',import.meta.url)));await writeFile(path.join(root,'runner.mjs'),runner);
   const modules={
     'mhc-native-runner.mjs':"import {writeFileSync} from 'node:fs';export const startRunner=()=>{},advanceRunner=()=>{},withRunnerLock=async(ctx,fn)=>{writeFileSync(process.env.FABRICATED_EFFECT+'.lock','FABRICATED');return fn();};",
-    'mhc-v2-service.mjs':"export const serviceContext=async ctx=>ctx,startV2=()=>{},advanceV2=()=>{},reviewWorkOrderV2=()=>{},applyReviewV2=()=>{},statusV2=()=>{},editorialRepairV2=()=>{},requestEditorialV2=()=>{},migrateCurrentV2=()=>{},reopenReviewV2=()=>{};",
+    'mhc-v2-service.mjs':"export const serviceContext=async ctx=>ctx,startV2=()=>{},advanceV2=()=>{},reviewWorkOrderV2=()=>{},applyReviewV2=()=>{},statusV2=()=>{},editorialRepairV2=()=>{},requestEditorialV2=()=>{},migrateCurrentV2=()=>{},reopenReviewV2=()=>{},recoverExpiredFallbackV2=(_ctx,readingId,eventSha256)=>({action:'FABRICATED_RECOVERY_WIRING',readingId,eventSha256});",
     'mhc-v2-author-session.mjs':"import {writeFileSync} from 'node:fs';export const runAuthorSession=async(ctx,options)=>{writeFileSync(process.env.FABRICATED_EFFECT+'.author','FABRICATED');return {action:'none',state:'FABRICATED_WIRING_ONLY',options};},authorPreflight=()=>{throw Error('FABRICATED no provider allowed');};",
     'mhc-v2-client-upgrade.mjs':"export const recoverClientUpgrade=()=>{};",
     'mhc-native-supervisor-guard.mjs':"export const assertNativeWriterAllowed=async()=>{};",
@@ -37,5 +37,20 @@ for(const lane of ['spark','luna'])test(`fabricated ${lane} CLI rejects ambiguou
     assert.equal(await exists(effect+'.lock'),valid);assert.equal(await exists(effect+'.author'),valid);
     if(valid){assert.equal(result.state,'FABRICATED_WIRING_ONLY');assert.equal(result.options.preflightReceipt,name==='default'?undefined:id);assert.equal(result.options.preflightReceiptSha256,name==='default'?undefined:raw);}
     else assert.equal(result.code,'V2_TRANSPORT_PREFLIGHT_RECEIPT_ARGUMENTS_INVALID');
+  });
+  if(lane==='spark')await t.test('operator recovery has a separate exact command and never enters author-run',async()=>{
+    const readingId='FABRICATED-READING',effect=path.join(root,'recovery'),env={...process.env,FABRICATED_EFFECT:effect,
+      MHC_NATIVE_RUNTIME_CONFIG:configPath,MHC_NATIVE_RELEASE_ROOT:root,MHC_NATIVE_LAUNCHER:path.join(root,'FABRICATED-LAUNCHER'),
+      MHC_NATIVE_MANIFEST_SHA256:'e'.repeat(64)};
+    function recover(...args){
+      const child=spawnSync(process.execPath,[path.join(root,'runner.mjs'),'recover-expired-fallback',...args],{encoding:'utf8',env});
+      assert.ifError(child.error);assert.equal(child.stderr,'');
+      return JSON.parse(child.stdout);
+    }
+    assert.equal(recover('--reading',readingId,'--event-sha256','FABRICATED').code,'V2_FALLBACK_RECOVERY_ARGUMENTS_INVALID');
+    assert.equal(await exists(effect+'.lock'),false);
+    assert.deepEqual(recover('--reading',readingId,'--event-sha256',raw),{action:'FABRICATED_RECOVERY_WIRING',readingId,eventSha256:raw});
+    assert.equal(await exists(effect+'.lock'),true);
+    assert.equal(await exists(effect+'.author'),false);
   });
 });

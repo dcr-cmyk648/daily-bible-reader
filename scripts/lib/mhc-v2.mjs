@@ -118,7 +118,10 @@ export function validateCandidate(candidate,packet) {
     }
     if(request.target_evidence_ids.some(id=>!ids.includes(id)))reviewConcerns.push({code:'V2_TARGET_TREATMENT_REVIEW',verse_id:record.verse_id,evidence_ids:request.target_evidence_ids});
     const compiled={verse_id:record.verse_id,blurb,coverage_type:request.coverage_type,scope_note:request.coverage_type==='direct'?request.source_reference_label:`${request.source_reference_label} (shared treatment)`,source_unit_ids:request.source_unit_ids,source_atom_ids:ids,source_reference_label:request.source_reference_label};
-    if(!unknown.length){const copy=validateSourceCopyRisk({records:[compiled],sourceAtoms:Object.fromEntries(packet.evidence.map(e=>[e.evidence_id,{text:e.text}])),requireCitedSource:true});for(const message of copy.errors)diagnostics.push({code:'V2_SOURCE_COPY',verse_id:record.verse_id,message});}
+    if(!unknown.length){
+      const copy=validateSourceCopyRisk({records:[compiled],sourceAtoms:Object.fromEntries(packet.evidence.map(e=>[e.evidence_id,{text:e.text}])),requireCitedSource:true});
+      for(const finding of copy.findings)diagnostics.push({code:'V2_SOURCE_COPY',verse_id:record.verse_id,...finding});
+    }
     records.push(compiled);
   }
   return {valid:diagnostics.length===0,diagnostics,records,reviewConcerns};

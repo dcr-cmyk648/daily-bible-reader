@@ -404,6 +404,7 @@ test("source-copy risk gates only material contiguous source overlap and emits s
   const source = "FABRICATED alpha beta gamma delta epsilon zeta eta theta iota kappa lambda.";
   const absolute = sourceCopyOverlapRisk({blurb: "alpha beta gamma delta epsilon zeta eta theta reader-facing paraphrase.", sourceTexts: [source]});
   assert.equal(absolute.longestContiguousWords, 8);
+  assert.equal(absolute.overlappingWords, "alpha beta gamma delta epsilon zeta eta theta");
   assert.equal(absolute.risky, true);
   const ratio = sourceCopyOverlapRisk({blurb: "alpha beta gamma delta epsilon zeta new framing words.", sourceTexts: [source]});
   assert.equal(ratio.longestContiguousWords, 6);
@@ -418,6 +419,9 @@ test("source-copy risk gates only material contiguous source overlap and emits s
   assert.equal(validation.valid, false);
   assert.match(validation.errors[0], /words=8 blurb_tokens=8 ratio=1\.000/);
   assert.doesNotMatch(validation.errors[0], /alpha beta gamma/);
+  assert.equal(validation.findings[0].overlappingWords, absolute.overlappingWords);
+  assert.equal(sourceCopyOverlapRisk({blurb:"alpha beta gamma delta epsilon zeta eta one two three four five six seven eight nine ten eleven twelve thirteen fourteen",
+    sourceTexts:[source]}).risky,false);
 });
 
 test("generated-prose lexicon rejects fabricated malformed archaic inflections", async () => {

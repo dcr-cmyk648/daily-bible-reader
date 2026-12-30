@@ -220,7 +220,9 @@ function authorMaintenance(ctx,job,now) {
     transitions.push({kind:'author_configuration_rebound',state});
   }
   const started=Date.parse(state.lease?.started_at??state.created_at),expiry=Math.min(Date.parse(state.lease?.expires_at)||Infinity,started+24*HOUR);
-  if(['queued','generating','fallback_pending'].includes(state.phase)&&expiry<=new Date(now).getTime()){
+  // A proven handoff is waiting without a writer. Only an active or resumable
+  // author's lease expires; selection still checks scope, holds and evidence.
+  if(['queued','generating'].includes(state.phase)&&expiry<=new Date(now).getTime()){
     state={...state,phase:'blocked',lease:{...state.lease,released:true},blocker:{stage:'model_transport',code:'V2_AUTHOR_LEASE_EXPIRED'}};
     transitions.push({kind:'author_lease_expired',state});
   }
@@ -306,6 +308,51 @@ async function assertFallbackEligible(ctx,job,{exact=false}={}) {
       execution.error_code!==null||digestObject(execution.proof)!==blocker.proof_sha256||digestObject(events)!==blocker.events_sha256||
       !sparkModelUnavailable({status:execution.exit_code,stdout:events}))throw new Error('V2_AVAILABILITY_PROOF_INVALID');
   }
+}
+
+// Operator-only migration of the old lease-expiry transition. The installed
+// runner holds its native writer lock throughout this check and event append.
+export async function recoverExpiredFallbackV2(ctx,readingId,eventSha256,now=new Date()) {
+  const fail=reason=>{throw new Error(`V2_FALLBACK_RECOVERY_${reason}`);};
+  if(!validReading(readingId)||typeof eventSha256!=='string'||!/^[a-f0-9]{64}$/.test(eventSha256))fail('ARGUMENTS_INVALID');
+  await assertNativeWriterAllowed(ctx);
+  if((await authorHeldReadingIds(ctx)).has(readingId))fail('HELD');
+  const job=await loadJob(await confined(ctx.jobRoot,readingId,{missing:false}),{includeEvents:true});
+  if(job.input.reading_id!==readingId||job.previous!==eventSha256)fail('EVENT_CHANGED');
+  if(job.events.some(event=>event.kind==='expired_fallback_recovered'))fail('ALREADY_USED');
+  const {state,events}=job;
+  const expiry=events.at(-1),exhaustion=events.at(-2),reserved=events.at(-3);
+  if(state?.phase!=='blocked'||state.blocker?.code!=='V2_AUTHOR_LEASE_EXPIRED'||
+    state.lease?.released!==true||state.pending_attempt||Date.parse(state.session?.deadline_at)>+new Date(now)||
+    expiry.kind!=='author_lease_expired')fail('STATE_INVALID');
+  await assertAuthorExecutionsFinished(job);
+  const waiting=exhaustion?.state,next=waiting&&nextBatch({...job,state:waiting}),blocker=waiting?.blocker;
+  const rejected=state.rejected[next?.key]||[];
+  const attempt=reserved?.state.pending_attempt;
+  if(exhaustion?.kind!=='candidate_rejected'||waiting.phase!=='fallback_pending'||waiting.pending_attempt||
+    !next||next.lane!=='spark'||blocker?.code!=='V2_CANDIDATE_EXHAUSTED'||blocker.stage!=='candidate'||
+    blocker.lane!=='spark'||blocker.packet_id!==next.packet.packet_id||
+    rejected.length!==MAX_SUBMISSIONS||new Set(rejected).size!==MAX_SUBMISSIONS||
+    reserved?.kind!=='submission_reserved'||attempt?.key!==next.key||
+    attempt.lane!=='spark'||attempt.packet_id!==next.packet.packet_id||attempt.hash!==rejected.at(-1)||
+    reserved.state.total_submissions!==waiting.total_submissions||
+    !isDeepStrictEqual(state,{...waiting,phase:'blocked',lease:{...waiting.lease,released:true},
+      blocker:{stage:'model_transport',code:'V2_AUTHOR_LEASE_EXPIRED'}}))fail('EXHAUSTION_UNPROVEN');
+  for(const event of events){
+    if(event.state.pending_attempt?.lane==='luna'||Object.keys(event.state.accepted).some(key=>key.endsWith(':luna'))||
+      Object.entries(event.state.rejected).some(([key,hashes])=>key.endsWith(':luna')&&hashes.length)||
+      Object.values(event.state.sessions).some(session=>session.lane==='luna'&&session.submissions>0))fail('FALLBACK_ALREADY_USED');
+  }
+  const primaryRejections=events.flatMap((event,index)=>{
+    const prior=events[index-1];
+    const proof=prior?.state.pending_attempt;
+    return event.kind==='candidate_rejected'&&prior?.kind==='submission_reserved'&&proof?.key===next.key&&
+      proof.lane==='spark'&&proof.packet_id===next.packet.packet_id&&event.state.rejected[next.key]?.at(-1)===proof.hash
+      ? [proof.hash] : [];
+  });
+  if(!isDeepStrictEqual(primaryRejections,rejected))fail('EXHAUSTION_UNPROVEN');
+  const recovered=await appendState(job,'expired_fallback_recovered',{...state,phase:'fallback_pending',blocker},now);
+  return report(ctx,recovered,{action:'expired_fallback_recovered',eventSha256:recovered.previous});
 }
 async function projectedAuthorJobs(ctx,requestedReadingId,now) {
   const held=await authorHeldReadingIds(ctx);
@@ -462,7 +509,16 @@ export async function startV2(ctx,lane,now=new Date(),{requestedReadingId,reques
   if(job&&selected.kind!=='fallback_pending'){job=(await checkedJob(ctx,job.input.reading_id)).job;const next=nextBatch(job);if(next&&next.lane!==lane)return ownershipWake(ctx,job,now);}
   if(selected.kind==='fallback_pending') {
       job=(await checkedJob(ctx,job.input.reading_id)).job;
-      const next=nextBatch(job),state=clone(job.state);await assertFallbackEligible(ctx,job);
+      const next=nextBatch(job),state=clone(job.state);await assertFallbackEligible(ctx,job,{exact:true});
+      if(lane!=='luna')throw Error('V2_FALLBACK_NOT_ELIGIBLE');
+      // A late first claim for this chapter starts one bounded execution lease.
+      // The prior lease remains in the chain; no counters or sessions are reset.
+      const time=+new Date(now);
+      if(state.lease?.released||Math.min(Date.parse(state.lease?.expires_at)||Infinity,
+        Date.parse(state.lease?.started_at??state.created_at)+24*HOUR)<=time){
+        state.lease={...state.lease,id:`luna:${latestDetroitAuthorSlot(now,lane)}`,
+          started_at:new Date(time).toISOString(),expires_at:new Date(time+24*HOUR).toISOString(),released:false};
+      }
       state.owners[chapterKey(next.chapter)]='luna';state.phase='generating';state.session=null;state.blocker=null;
       job=await appendState(job,'eligible_luna_transfer',state,now);
   }

@@ -32,10 +32,10 @@ function failure(code, launchState, child) {
     output: json({schemaVersion: 'mhc-native-launch-result/v1', state: 'blocked', code})};
 }
 
-async function launch(config, lane) {
+async function launch(config, lane, fixed) {
   let binding;
   try {
-    await verifyHenryAuthorRuntime(config);
+    await verifyHenryAuthorRuntime(config,{verifyRelease:fixed});
     const checker = await verifyHenryAuthorChecker(config);
     binding = await run(config.node, [checker, '--check-binding', config.receiptPath, config.receiptSha256, config.executable], config.projectRoot);
   } catch (error) {
@@ -62,7 +62,7 @@ async function launch(config, lane) {
   return {exit_code: child.exitCode, output: terminalOutput(child), launchState: 'terminal', child};
 }
 
-export async function runHenryAuthorLane(bundleRoot, args) {
+export async function runHenryAuthorLane(bundleRoot, args, {fixed=false}={}) {
   const [lane] = args;
   if (args.length !== 1 || !Object.hasOwn(authorLanes, lane)) {
     return {code: 'HENRY_AUTHOR_LANE_INVALID', launchState: 'not_started'};
@@ -74,7 +74,12 @@ export async function runHenryAuthorLane(bundleRoot, args) {
     const config = await loadHenryAuthorLaunch(bundleRoot);
     if (path.resolve(process.execPath) !== path.resolve(config.node)) throw Error(code);
     code = 'HENRY_AUTHOR_RECORDER_PIN_INVALID';
-    const recorder = await verifyHenryAuthorRecorder(config);
+    const recorder = await verifyHenryAuthorRecorder(config,{fixed});
+    if (fixed) {
+      const { readAuthorApproval } = await import(pathToFileURL(recorder).href);
+      const {approval} = await readAuthorApproval(config.projectRoot,lane);
+      if (approval && approval.decision !== 'approved') throw Error('HENRY_AUTHOR_OWNER_DECISION_REQUIRED');
+    }
     code = 'HENRY_AUTHOR_RESULT_STORAGE_UNAVAILABLE';
     const statusDir = path.join(config.automationRoot, 'henry-author-status');
     const resultsDir = path.join(config.automationRoot, 'henry-author-launch-results');
@@ -85,28 +90,54 @@ export async function runHenryAuthorLane(bundleRoot, args) {
     }
     const runDir = await mkdtemp(path.join(resultsDir, lane + '-'));
     const statusFile = await assertCanonicalPath(statusDir, path.join(statusDir, lane + '.json'), {allowMissing: true});
-    const terminal = await launch(config, lane);
+    const terminal = await launch(config, lane, fixed);
     launchState = terminal.launchState;
     const terminalFile = path.join(runDir, 'terminal.json');
     await writeFile(terminalFile, json(terminal), {flag: 'wx', mode: 0o600});
     terminalResultPath = terminalFile;
 
     code = 'HENRY_AUTHOR_RECORDER_FAILED';
-    const recorded = await run(config.node, [recorder, '--record', lane, terminalResultPath], config.projectRoot);
-    const heartbeat = JSON.parse(recorded.stdout);
+    const recorded = await run(config.node, [recorder, fixed ? '--record-project' : '--record', lane, terminalResultPath], config.projectRoot);
+    const parsed = JSON.parse(recorded.stdout);
+    const heartbeat = fixed ? parsed.receipt : parsed;
     if (recorded.exitCode !== 0 || heartbeat.lane !== lane ||
         !['success', 'no_op', 'blocked', 'error'].includes(heartbeat.lastOutcome) ||
         !Number.isFinite(Date.parse(heartbeat.attemptedAt)) ||
         !/^(?:[A-Z][A-Z0-9_]{0,79})?$/.test(heartbeat.lastErrorCode)) throw Error(code);
-    code = 'HENRY_AUTHOR_STATUS_WRITE_FAILED';
-    const temporary = path.join(statusDir, '.' + path.basename(runDir) + '.tmp');
-    await writeFile(temporary, json(heartbeat), {flag: 'wx', mode: 0o600});
-    await rename(temporary, statusFile);
+    if (fixed && parsed.receiptPath !== statusFile) throw Error(code);
+    if (!fixed) {
+      code = 'HENRY_AUTHOR_STATUS_WRITE_FAILED';
+      const temporary = path.join(statusDir, '.' + path.basename(runDir) + '.tmp');
+      await writeFile(temporary, json(heartbeat), {flag: 'wx', mode: 0o600});
+      await rename(temporary, statusFile);
+    }
     return {code: heartbeat.lastErrorCode || null, launchState, terminalResultPath, heartbeat};
   } catch (error) {
     return {code: safeCode.test(error.message) ? error.message : code, launchState,
       ...(terminalResultPath && {terminalResultPath})};
   }
+}
+
+export async function runFixedHenryCommand(bundleRoot,args) {
+  const [command] = args;
+  if (!['--check','--record-approval','--record-owner-decision','--refresh-approval'].includes(command)) {
+    return runHenryAuthorLane(bundleRoot,args,{fixed:true});
+  }
+  const config = await loadHenryAuthorLaunch(bundleRoot);
+  if (path.resolve(process.execPath) !== path.resolve(config.node)) throw Error('HENRY_AUTHOR_LAUNCH_CONFIG_INVALID');
+  const recorder = await verifyHenryAuthorRecorder(config,{fixed:true});
+  if (command === '--check') {
+    if (args.length !== 1) throw Error('HENRY_AUTHOR_GATE_ARGUMENTS_INVALID');
+    await verifyHenryAuthorRuntime(config,{verifyRelease:true});
+    const checker = await verifyHenryAuthorChecker(config);
+    const {authorBindingError} = await import(pathToFileURL(checker).href);
+    return {code:await authorBindingError(config),launchState:'not_started'};
+  }
+  const result = await run(config.node,[recorder,...args],config.projectRoot)
+    .catch(()=>{throw Error('HENRY_AUTHOR_RECORDER_FAILED');});
+  const parsed = JSON.parse(result.stdout);
+  if (result.exitCode !== 0 || !parsed.receipt) throw Error(parsed.code || 'HENRY_AUTHOR_RECORDER_FAILED');
+  return {...parsed,code:null,launchState:'not_started'};
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {

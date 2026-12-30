@@ -1,3 +1,19 @@
+## 2026-12-30 — Matthew 25 recovery staged for manager review
+
+The isolated Matthew 25 worktree contains the operator-only expired-fallback
+recovery, delayed fallback lease handling, copied-word repair feedback, a
+fixed project-root launcher with verified pins, and the approval recorder and
+service-status merge. An offline replay of a temporary copy of the Matthew 25
+job preserved six of seven validated packets and ten submissions, appended one
+event, and selected the fallback lane only. The December 27 denial awaits the
+owner's decision. See the work-order result for checks and the proposed cutover.
+
+The staged monitor now records a verified owner reply against the latest
+pre-journal denial for its lane. Fabricated replay restores the December 26
+primary gate and catch-up after the historical approval is recorded. The
+December 27 fallback still requests approval in the reader until the manager
+records the actual reply. No real decision or installation was made.
+
 ## 2026-12-26 — Quieter reader alert release prepared
 
 The owner said “I approve it” on December 26 for the overnight Henry launcher

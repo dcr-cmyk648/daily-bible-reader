@@ -6,9 +6,9 @@ import os from 'node:os';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {createRequire} from 'node:module';
-import {VERSION,MODELS,MAX_PACKET_BYTES,MAX_LARGE_SECTION_PACKET_BYTES,REVIEW_ASSERTIONS,passageScope,compileReading,validateCandidate,digestObject} from '../scripts/lib/mhc-v2.mjs';
+import {VERSION,MODELS,MAX_SUBMISSIONS,MAX_PACKET_BYTES,MAX_LARGE_SECTION_PACKET_BYTES,REVIEW_ASSERTIONS,passageScope,compileReading,validateCandidate,digestObject} from '../scripts/lib/mhc-v2.mjs';
 import {sha256,normalizedBatchHash,stableJson} from '../scripts/lib/mhc-pipeline.mjs';
-import {serviceContext,startV2,statusV2,selectAuthorWorkV2,selectHistoricalAuthorWorkV2,historicalSelectionBindingVersion,sourceInput,advanceV2,buildReview,reviewWorkOrderV2,applyReviewV2,editorialRepairV2,requestEditorialV2,migrateCurrentV2,reopenReviewV2} from '../scripts/lib/mhc-v2-service.mjs';
+import {serviceContext,startV2,statusV2,selectAuthorWorkV2,selectHistoricalAuthorWorkV2,historicalSelectionBindingVersion,sourceInput,advanceV2,buildReview,reviewWorkOrderV2,applyReviewV2,editorialRepairV2,requestEditorialV2,migrateCurrentV2,reopenReviewV2,recoverExpiredFallbackV2} from '../scripts/lib/mhc-v2-service.mjs';
 import {atomicJson,appendState,loadJob,readJson,bytesFor,createJob} from '../scripts/lib/mhc-v2-store.mjs';
 import {writeFileSync,readdirSync} from 'node:fs';
 import {runAuthorSession,selectionBindingVersion,transportSchema,authorArguments,successfulModelResult,verifyPublicPacket,publicRepairDiagnostics} from '../scripts/lib/mhc-v2-author-session.mjs';
@@ -214,6 +214,98 @@ test('lease expires within 24 hours and the next forward reading can advance',as
     currentHorizonHenryLayer:{status:'complete',fallbackReadingIds:[],unavailableReadingIds:[]}};
   const result=await startV2(ctx,'spark',later,{}, {health:async()=>health});assert.equal(result.readingId,'FAB-2');
   const after=await loadJob(before.directory);assert.equal(after.state.blocker.code,'V2_AUTHOR_LEASE_EXPIRED');assert.deepEqual(after.state.sessions,before.state.sessions);assert.equal(after.state.lease.released,true);
+});
+async function exhaustedFallbackFixture(t,{beforeReject,submissions=MAX_SUBMISSIONS}={}) {
+  const f=await fixture(t,{verseCount:8,readingCount:2});
+  f.ctx.appConfig.sharedStartDate='2026-09-15';
+  f.now=new Date('2026-09-13T15:16:00Z');
+  let work=await startV2(f.ctx,'spark',f.now);
+  await writeCandidate(work);
+  work=await advanceV2(f.ctx,work.readingId,sessionId(work),f.now);
+  const directory=path.join(f.ctx.jobRoot,'FAB-1');
+  const packet=await readJson(work.sourcePath);
+  if(beforeReject)await beforeReject(await loadJob(directory),packet,f.now);
+  for(let index=0;index<submissions;index++){
+    await writeCandidate(work,value=>({...value,packet_id:'MHP2-'+String(index).repeat(32)}));
+    work=await advanceV2(f.ctx,work.readingId,sessionId(work),f.now);
+  }
+  const waiting=await loadJob(directory);
+  return {...f,waiting,packet,later:new Date(+f.now+25*3600000)};
+}
+function legacyFallbackExpiry(job,now,extra={}){
+  return appendState(job,'author_lease_expired',{...job.state,phase:'blocked',lease:{...job.state.lease,released:true},
+    blocker:{stage:'model_transport',code:'V2_AUTHOR_LEASE_EXPIRED'},...extra},now);
+}
+test('expired exhausted fallback recovery adds one event, retaining accepted packets and every spent submission',async t=>{
+  const {ctx,waiting,later}=await exhaustedFallbackFixture(t);
+  const blocked=await legacyFallbackExpiry(waiting,later);
+  const params={requestedReadingId:'FAB-1'};
+  assert.equal((await selectAuthorWorkV2(ctx,{...params,lane:'luna'},later)).action,'none');
+  const before=await jobBytes(blocked.directory);
+  await assert.rejects(recoverExpiredFallbackV2(ctx,'FAB-1','f'.repeat(64),later),/V2_FALLBACK_RECOVERY_EVENT_CHANGED/);
+  assert.deepEqual(await jobBytes(blocked.directory),before);
+  const result=await recoverExpiredFallbackV2(ctx,'FAB-1',blocked.previous,later);
+  assert.equal(result.action,'expired_fallback_recovered');
+  assert.equal(result.validatedBatches,1);
+  assert.equal(result.totalSubmissions,3);
+  const recovered=await loadJob(blocked.directory);
+  assert.equal(recovered.sequence,blocked.sequence+1);
+  assert.equal(recovered.previous,result.eventSha256);
+  assert.deepEqual(recovered.state,{...blocked.state,phase:'fallback_pending',blocker:waiting.state.blocker});
+  assert.equal((await selectAuthorWorkV2(ctx,{...params,lane:'luna'},later)).selectionKind,'fallback_pending');
+  assert.equal((await selectAuthorWorkV2(ctx,{...params,lane:'spark'},later)).reason,'chapter_owner_differs');
+  const after=await jobBytes(blocked.directory);
+  assert.deepEqual(after.filter(([name])=>before.some(([beforeName])=>beforeName===name)),before);
+  await assert.rejects(recoverExpiredFallbackV2(ctx,'FAB-1',recovered.previous,later),/V2_FALLBACK_RECOVERY_ALREADY_USED/);
+  assert.deepEqual(await jobBytes(blocked.directory),after);
+});
+for(const nearMiss of ['pending attempt','running execution','fallback already used','non-exhausted blocker','wrong expiry reason']) {
+  test(`expired fallback recovery refuses a fabricated ${nearMiss} without writing`,async t=>{
+    const beforeReject=nearMiss==='fallback already used' ? (job,packet,now)=>appendState(job,'FABRICATED_prior_fallback',
+      {...job.state,rejected:{[`${packet.packet_id}:luna`]:['a'.repeat(64)]}},now) : undefined;
+    const {ctx,waiting,packet,later}=await exhaustedFallbackFixture(t,{
+      beforeReject,submissions:nearMiss==='non-exhausted blocker' ? 1 : MAX_SUBMISSIONS
+    });
+    const extra=nearMiss==='pending attempt' ? {pending_attempt:{key:`${packet.packet_id}:spark`,hash:'f'.repeat(64)}} :
+      nearMiss==='wrong expiry reason' ? {blocker:{stage:'model_transport',code:'V2_TRANSPORT_RETRY_EXHAUSTED'}} : {};
+    const blocked=await legacyFallbackExpiry(waiting,later,extra);
+    if(nearMiss==='running execution'){
+      await atomicJson(blocked.directory,`model-executions/${'a'.repeat(64)}/result.json`,{status:'started'});
+    }
+    const before=await jobBytes(blocked.directory);
+    const expected={'running execution':/V2_TRANSPORT_UNCERTAIN/,'fallback already used':/V2_FALLBACK_RECOVERY_FALLBACK_ALREADY_USED/,
+      'non-exhausted blocker':/V2_FALLBACK_RECOVERY_EXHAUSTION_UNPROVEN/};
+    await assert.rejects(recoverExpiredFallbackV2(ctx,'FAB-1',blocked.previous,later),expected[nearMiss]||/V2_FALLBACK_RECOVERY_STATE_INVALID/);
+    assert.deepEqual(await jobBytes(blocked.directory),before);
+  });
+}
+test('waiting past 24 hours does not expire a fallback; its actual late claim gets one bounded lease',async t=>{
+  const {ctx,waiting,later}=await exhaustedFallbackFixture(t);
+  const before=await jobBytes(waiting.directory);
+  const primary=await startV2(ctx,'spark',later);
+  assert.equal(primary.readingId,'FAB-2');
+  assert.deepEqual(await jobBytes(waiting.directory),before);
+  await writeCandidate(primary);
+  let result=await advanceV2(ctx,'FAB-2',sessionId(primary),later);
+  await writeCandidate(result);
+  result=await advanceV2(ctx,'FAB-2',sessionId(result),later);
+  assert.equal(result.state,'review_pending');
+  const fallback=await startV2(ctx,'luna',later);
+  assert.equal(fallback.readingId,'FAB-1');
+  assert.equal(fallback.action,'author_candidate');
+  const claimed=await loadJob(waiting.directory);
+  assert.equal(claimed.state.lease.started_at,later.toISOString());
+  assert.equal(Date.parse(claimed.state.lease.expires_at)-+later,24*3600000);
+  assert.equal(Date.parse(fallback.deadlineAt)-+later,3600000);
+  assert.equal(fallback.submissionsRemaining,2);
+  assert.deepEqual(claimed.state.accepted,waiting.state.accepted);
+  assert.deepEqual(claimed.state.rejected,waiting.state.rejected);
+  assert.equal(claimed.state.total_submissions,waiting.state.total_submissions);
+  const expired=new Date(+later+24*3600000);
+  await startV2(ctx,'luna',expired);
+  const stopped=await loadJob(waiting.directory);
+  assert.equal(stopped.state.blocker.code,'V2_AUTHOR_LEASE_EXPIRED');
+  await assert.rejects(recoverExpiredFallbackV2(ctx,'FAB-1',stopped.previous,expired),/V2_FALLBACK_RECOVERY_EXHAUSTION_UNPROVEN/);
 });
 test('other-model ownership escalates within two wakes',async t=>{
   const {ctx,now}=await fixture(t,{verseCount:1});await startV2(ctx,'spark',now);
@@ -695,6 +787,26 @@ test('author transport admits only fixed repair hints and hash-verified installe
   assert.ok(!JSON.stringify(hints).includes(privateMarker));assert.equal(hints[0].verse_id,packet.requests[0].verse_id);assert.equal(hints[1].code,'V2_CANDIDATE_SCHEMA');
   const instructions=await readJson(work.instructionsPath);instructions.instructions=privateMarker;await writeFile(work.instructionsPath,bytesFor(instructions));
   await assert.rejects(verifyPublicPacket(ctx,work,'spark'),/INSTRUCTIONS_INVALID/);
+});
+test('the single repair receives the exact nine copied words and verse from the verified source',async t=>{
+  const {ctx,now}=await fixture(t,{verseCount:1});
+  const overlap='patient kindness benefits the village during its difficult season';
+  const model=fabricatedModelRun((value,call)=>{
+    value.records[0].sentences[0].text=`FABRICATED ${call===1?'first':'second'} prose: ${overlap}.`;
+    return value;
+  });
+  const run=(bin,args,options)=>{
+    if(options.input?.includes('VALIDATION TO REPAIR:')){
+      const diagnostics=JSON.parse(options.input.split('VALIDATION TO REPAIR:\n')[1]);
+      assert.deepEqual(diagnostics,[{code:'V2_SOURCE_COPY',message:'Use fresh wording without extended source copying.',
+        verse_id:'TST.1.1',overlappingWords:overlap}]);
+    }
+    return model.run(bin,args,options);
+  };
+  const result=await runAuthorSession(ctx,{lane:'spark',codexExecutable:process.execPath},{run,clock:()=>now});
+  assert.equal(result.code,'V2_CANDIDATE_EXHAUSTED');
+  assert.equal(result.totalSubmissions,2);
+  assert.equal(model.calls,2);
 });
 test('author transport cannot use API-key auth, alternate models or successful tool activity',async t=>{
   const {ctx,now}=await fixture(t,{verseCount:1});

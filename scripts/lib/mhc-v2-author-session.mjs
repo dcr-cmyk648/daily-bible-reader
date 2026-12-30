@@ -3,12 +3,12 @@ import {readFile,lstat,writeFile,unlink} from 'node:fs/promises';
 import path from 'node:path';
 import {isDeepStrictEqual} from 'node:util';
 import {startV2,advanceV2,sourceInput,assertAuthorExecutionAdmission} from './mhc-v2-service.mjs';
-import {MODELS,VERSION,digestObject} from './mhc-v2.mjs';
+import {MODELS,VERSION,digestObject,validateCandidate} from './mhc-v2.mjs';
 import {atomicJson,confined,maybeJson,readJson,loadJob,appendState} from './mhc-v2-store.mjs';
 import {authorFailure} from './mhc-v2-model-errors.mjs';
 import {configuredModels,jobModels,authorEffort,LEGACY_MODELS} from './mhc-v2-author-config.mjs';
 import {stageAuthorBlock} from './mhc-v2-author-status.mjs';
-import {sha256} from './mhc-pipeline.mjs';
+import {sha256,sourceIncludesOverlap} from './mhc-pipeline.mjs';
 import {assertNativeWriterAllowed} from './mhc-native-supervisor-guard.mjs';
 import {safeV2ErrorCode} from './mhc-v2-error-code.mjs';
 
@@ -31,14 +31,27 @@ async function checkpointTransport(ctx,work,code,now,reason='Author transport fa
 const repairMessages={V2_CANDIDATE_SCHEMA:'Return exactly the required candidate JSON schema.',V2_PACKET_MISMATCH:'Use the supplied packet_id.',V2_VERSE_COVERAGE:'Return all requested verses exactly once in the supplied order.',V2_EVIDENCE_SCOPE:'Cite only the evidence IDs allowed for this verse.',V2_EMPTY_PROSE:'Write substantive sentences.',V2_PROSE_LENGTH:'Keep combined prose within 1200 characters.',V2_CITATION_LIMIT:'Use at most twelve distinct evidence IDs per verse.',V2_REQUIRED_EVIDENCE:'Preserve and cite the required identity or relationship.',V2_SOURCE_COPY:'Use fresh wording without extended source copying.'};
 
 export function publicRepairDiagnostics(validation,packet) {
-  const verses=new Set(packet.requests.map(r=>r.verse_id));
+  const verses=new Map(packet.requests.map(request=>[request.verse_id,request]));
   // Never forward raw validation messages, candidate records, paths, requirement
   // objects or extra properties. Every output word is static or from the already
   // verified public packet, even if the local diagnostics file was altered.
   return (Array.isArray(validation?.diagnostics)?validation.diagnostics:[]).map(d=>{
     const code=Object.hasOwn(repairMessages,d?.code)?d.code:'V2_CANDIDATE_SCHEMA';
-    return {code,message:repairMessages[code],...(verses.has(d?.verse_id)?{verse_id:d.verse_id}:{})};
+    const request=verses.get(d?.verse_id);
+    const overlappingWords=code==='V2_SOURCE_COPY'&&request&&packet.evidence.some(evidence=>
+      request.evidence_ids.includes(evidence.evidence_id)&&sourceIncludesOverlap(evidence.text,d.overlappingWords))
+      ? d.overlappingWords : undefined;
+    return {code,message:repairMessages[code],...(request&&{verse_id:request.verse_id}),...(overlappingWords&&{overlappingWords})};
   });
+}
+
+async function repairDiagnostics(job,packet,lane) {
+  const hash=job.state.rejected[`${packet.packet_id}:${lane}`]?.at(-1);
+  if(!hash)throw Error('V2_REPAIR_ATTEMPT_MISSING');
+  const stored=await readJson(await confined(job.directory,`attempts/${hash}.json`,{missing:false}));
+  if(sha256(stored.bytes)!==hash)throw Error('V2_ATTEMPT_HASH_MISMATCH');
+  let candidate;try{candidate=JSON.parse(stored.bytes);}catch{candidate={invalid_json:true};}
+  return publicRepairDiagnostics(validateCandidate(candidate,packet),packet);
 }
 
 export function transportSchema(schema) {
@@ -270,7 +283,7 @@ async function drainReading(ctx,{lane,codexExecutable,run,clock,mcpNames,options
     if(!record){
       const schemaPath=await atomicJson(root,`${relative}/transport.schema.json`,transportSchema(await readJson(work.schemaPath)),{immutable:true});
       const args=authorArguments({model:proof.model,reasoning:effort(lane),schemaPath,outputPath,mcpNames});
-      let diagnostics='';if(work.action==='repair_candidate')diagnostics=JSON.stringify(publicRepairDiagnostics(await readJson(work.validationPath),packet));
+      const diagnostics=work.action==='repair_candidate'?JSON.stringify(await repairDiagnostics(job,packet,lane)):'';
       const prompt=`Condense the supplied verified public-domain Henry source packet. You are the exact assigned author, not the reviewer. Return only the candidate JSON. Do not use tools, read other files, change files, or publish. The parent records and validates your final response.\n\n${instructions.instructions}\n\nSOURCE PACKET:\n${JSON.stringify(packet)}\n\n${diagnostics?'VALIDATION TO REPAIR:\n'+diagnostics:''}`;
       assertAuthorBinding?.({...proof,lane});
       record={schema_version:'mhc-model-execution/v1',session,proof,started_at:clock().toISOString(),status:'started'};

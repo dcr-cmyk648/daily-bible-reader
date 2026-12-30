@@ -52,6 +52,30 @@ and worsening coverage in the maintenance status.
 
 Standing authorization confirmed by the user in BibleApp Manager on September 28, 2026: send the existing worker’s verified public-domain Matthew Henry (CrossWire MHC 2.2) commentary/headings, public verse references, evidence IDs/hashes and condensation instructions to OpenAI through the existing Codex/ChatGPT login. This explicitly covers today’s study and recurring current-through-seven-days-ahead preparation, including the existing Spark-medium author and eligible Luna-low fallback. The user answered the precise payload-and-destination question with: “Okay I approve that, and also today’s.” Do not ask for this same bounded handoff again. The earlier September 28 export-authorization denial is resolved by this subsequent explicit user answer. Exclude private devotional content, reader comments, Google resource IDs, credentials and embedded Scripture transcription; retain installed source verification, tool restrictions, budgets, independent review and the existing separately authorized private publication gates. This is not a change to global permission policy; any new actual denial must still be reported honestly.
 
+### Proposed clarification pending the owner's December 27 decision
+
+Under the September 28 standing authorization, the existing primary and
+controller-eligible fallback lanes send only the controller-verified
+public-domain CrossWire MHC 2.2 Matthew Henry commentary and headings for
+one packet, its public reading and verse references, plan/packet/source/evidence
+identifiers and digests, verse-to-evidence requirements, condensation
+instructions and output schema, and repair findings restricted to that same
+verified packet. Both lanes send this material to OpenAI Codex through the
+existing ChatGPT login within the recurring Detroit current-through-T+7 scope.
+The lanes use their separately approved exact models and efforts. Packet
+construction excludes embedded Scripture transcription, private devotionals,
+reader comments, private Google resource IDs, credentials, and private file
+contents. Existing source checks, model budgets, tool isolation and independent
+review still apply.
+
+The December 27 automatic denial of the fallback lane awaits the owner's
+decision. The proposed recorder preserves the exact denial or timeout code and
+UTC attempt time. A denial calls for an `approval_required` status-only update
+through the existing publication and readback procedure. A timeout or technical
+failure uses the normal heartbeat. The manager records the owner's response
+against that denial before treating the decision as resolved. Normal automatic
+approval review still governs subsequent launches.
+
 ## Approved reader alert rule
 
 On December 26, 2026, the owner said “I approve it” when asked to let the overnight

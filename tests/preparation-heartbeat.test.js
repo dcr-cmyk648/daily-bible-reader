@@ -171,6 +171,106 @@ test("zero scheduled readings stay quiet unless approval is required", () => {
   }
 });
 
+test("a recorded Henry denial raises the icon and survives ordinary heartbeats until an owner decision",async t=>{
+  const [, {preparationStatusCandidate}] = await modules;
+  const {recordProjectAuthorReceipt}=await import("../scripts/check-henry-author-gates.mjs");
+  const temporary=await fs.promises.mkdtemp(path.join(await fs.promises.realpath(os.tmpdir()),"henry-approval-fixture-"));
+  t.after(()=>fs.promises.rm(temporary,{recursive:true,force:true}));
+  const gateRoot=path.join(temporary,"fabricated-gates");
+  for(const id of ["backfill-daily-bible-reader-henry","backfill-daily-bible-reader-henry-luna-fallback"]){
+    await fs.promises.mkdir(path.join(gateRoot,id),{recursive:true});
+  }
+  const {input}=await scenario(26,8,8,"2026-12-26T09:00:00Z","12");
+  const lane="henry_recovery";
+  const record=async(lane,value,clock)=>(await recordProjectAuthorReceipt(temporary,lane,value,gateRoot,
+    new Date(`2026-12-26T${clock}.000Z`))).receipt;
+  const merge=(prior,heartbeat,options={})=>preparationStatusCandidate(prior,{
+    now:"2026-12-26T16:00:00.000Z",state:"running",heartbeat,...options
+  });
+  const alert=(value,expected)=>{
+    for(const authorId of ["dustin","shane"]){
+      const service=core.preparationServiceStatus({preparationStatus:value},{authorId});
+      assert.equal(service.henryAuthorApprovals,undefined);
+      const notice=rendered(app.evaluatePreparationReadiness({...input,service}),service,authorId==="dustin");
+      assert.equal(Boolean(notice.message),expected);
+      if(expected)assert.match(notice.title,/needs approval/);
+    }
+  };
+  const timeout=await record(lane,{kind:"timeout"},"10:00:01");
+  alert(merge(input.service,timeout),false);
+  const technical=await record(lane,{kind:"terminal",shell:{exit_code:1,output:"FABRICATED Windows error 267"}},"10:00:02");
+  alert(merge(input.service,technical),false);
+  const denial=await record(lane,{kind:"denied"},"10:00:03");
+  assert.throws(()=>merge(input.service,{...denial,attemptedAt:"2026-12-26T10:00:03.0001234Z"}),/PREPARATION_HEARTBEAT_INVALID/);
+  const denied=merge(input.service,{lane:"review",lastOutcome:"no_op",lastErrorCode:""},
+    {carriedHeartbeats:[denial]});
+  assert.equal(denied.state,"approval_required");
+  assert.match(denied.summary,/denied by automatic approval review/);
+  assert.match(denied.action,/BibleApp Manager/);
+  alert(denied,true);
+  const lateTimeout=await record(lane,{kind:"timeout"},"10:00:04");
+  const pending=merge(denied,lateTimeout,{state:"blocked",summary:"FABRICATED unrelated headline",resolveBlocker:true});
+  alert(pending,true);
+  const secondDenial=await record("henry_primary",{kind:"denied"},"10:00:05");
+  const both=merge(pending,secondDenial);
+  const ownerNote="FABRICATED-owner-reference";
+  const resolution=await record(lane,{kind:"decision",deniedAt:denial.attemptedAt,decision:"approved",ownerNote},"10:00:06");
+  const onlyPrimary=merge(both,resolution);
+  alert(onlyPrimary,true);
+  const declined=await record("henry_primary",{kind:"decision",deniedAt:secondDenial.attemptedAt,decision:"declined",ownerNote},"10:00:07");
+  const resolved=merge(onlyPrimary,declined);
+  assert.equal(resolved.state,"blocked");
+  assert.equal(resolved.lanes.henry_primary.lastErrorCode,"HENRY_AUTHOR_OWNER_DECLINED");
+  assert.ok(!JSON.stringify(resolved).includes(ownerNote));
+  alert(resolved,false);
+  alert(merge(resolved,secondDenial),false);
+});
+
+test("a verified primary leaves a carried historical fallback denial visible to both readers", async t => {
+  const [, {preparationStatusCandidate}] = await modules;
+  const {latestAuthorGate,recordProjectAuthorReceipt} = await import("../scripts/check-henry-author-gates.mjs");
+  const root = await fs.promises.mkdtemp(path.join(await fs.promises.realpath(os.tmpdir()),"henry-legacy-reader-"));
+  t.after(() => fs.promises.rm(root,{recursive:true,force:true}));
+  const gateRoot = path.join(root,"fabricated-gates");
+  const primary = "henry_primary", fallback = "henry_recovery";
+  const denialStamps = {henry_primary:"2026-12-26T09:05:49Z",henry_recovery:"2026-12-27T09:45:38Z"};
+  const files = {};
+  for (const [lane, suffix] of [[primary,""],[fallback,"-luna-fallback"]]) {
+    const dir = path.join(gateRoot,"backfill-daily-bible-reader-henry" + suffix);
+    await fs.promises.mkdir(dir,{recursive:true});
+    files[lane] = path.join(dir,"memory.md");
+    await fs.promises.writeFile(files[lane],`FABRICATED marker history\nHENRY_AUTHOR_GATE ${denialStamps[lane]} approval_denied\n`);
+  }
+  const record = async (lane,input,second) => (await recordProjectAuthorReceipt(root,lane,input,gateRoot,
+    new Date(`2026-12-30T10:00:${second}.000Z`))).receipt;
+  const answer = lane => ({kind:"legacy-decision",legacyStamp:denialStamps[lane],decision:"approved",
+    ownerNote:"FABRICATED-owner-reply"});
+  const noWork = {kind:"terminal",shell:{exit_code:0,output:JSON.stringify({pipeline:"mhc-evidence-author/v2",
+    action:"none",state:"no_eligible_reading"})}};
+  const {input} = await scenario(30,8,8,"2026-12-30T09:00:00Z","12");
+  const merge = (prior,heartbeat,carriedHeartbeats = []) => preparationStatusCandidate(prior,{
+    state:"running",now:"2026-12-30T16:00:00.000Z",heartbeat,carriedHeartbeats
+  });
+  await record(primary,answer(primary),"01");
+  const carriedDenial = await record(fallback,{kind:"legacy-denied",legacyStamp:denialStamps[fallback]},"02");
+  const carry = merge(input.service,carriedDenial);
+  const primaryVerified = await record(primary,noWork,"03");
+  const fallbackNoWork = await record(fallback,noWork,"04");
+  const pending = merge(carry,primaryVerified,[fallbackNoWork]);
+  assert.equal(pending.state,"approval_required");
+  assert.equal(latestAuthorGate(await fs.promises.readFile(files[primary],"utf8"),input.now),"verified");
+  assert.equal(latestAuthorGate(await fs.promises.readFile(files[fallback],"utf8"),input.now),"approval_denied");
+  for (const authorId of ["dustin","shane"]) {
+    const service = core.preparationServiceStatus({preparationStatus:pending},{authorId});
+    assert.equal(service.state,"approval_required");
+    const notice = rendered(app.evaluatePreparationReadiness({...input,service}),service,authorId === "dustin");
+    assert.equal(notice.title,"Study preparation needs approval");
+  }
+  const approved = await record(fallback,answer(fallback),"05");
+  assert.equal(merge(pending,approved).state,"running");
+  assert.equal(latestAuthorGate(await fs.promises.readFile(files[fallback],"utf8"),input.now),"verified");
+});
+
 function remainingPlan(count) {
   const {entries, payload, fallback} = preparationFixture();
   const horizon = entries.slice(-count);

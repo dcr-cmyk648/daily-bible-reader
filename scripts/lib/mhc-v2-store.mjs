@@ -50,7 +50,7 @@ export function assertJobState(state,input) {
 
 // The event chain is the one authoritative lifecycle. There is no second mutable
 // checkpoint/status pointer to reconcile. An atomic event append is the commit.
-export async function loadJob(directory) {
+export async function loadJob(directory,{includeEvents=false}={}) {
   const input=await readJson(await confined(directory,'input.json',{missing:false}));
   const {input_sha256,...basis}=input;
   if(digestObject(basis)!==input_sha256)throw new Error('V2_INPUT_HASH_MISMATCH');
@@ -58,13 +58,15 @@ export async function loadJob(directory) {
   const committed=names.filter(n=>/^\d{6}\.json$/.test(n)).sort();
   if(names.some(n=>!/^\d{6}\.json(?:\.tmp-[a-f0-9]+)?$/.test(n)))throw new Error('V2_EVENT_FILE_INVALID');
   let previous=input_sha256,state=null;
+  const events=includeEvents?[]:undefined;
   for(const [index,name] of committed.entries()) {
     if(name!==`${String(index+1).padStart(6,'0')}.json`)throw new Error('V2_EVENT_SEQUENCE_GAP');
     const event=await readJson(await confined(directory,`events/${name}`,{missing:false})),{event_sha256,...body}=event;
     if(event.sequence!==index+1||event.previous_sha256!==previous||digestObject(body)!==event_sha256)throw new Error('V2_EVENT_HASH_MISMATCH');
     assertJobState(event.state,input);state=event.state;previous=event_sha256;
+    events?.push(event);
   }
-  return {directory,input,state,sequence:committed.length,previous};
+  return {directory,input,state,sequence:committed.length,previous,...(events&&{events})};
 }
 export async function appendState(job,kind,state,now=new Date()) {
   assertJobState(state,job.input);

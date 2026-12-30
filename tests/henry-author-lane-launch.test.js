@@ -9,11 +9,12 @@ const test = require('node:test');
 
 const root = path.resolve(__dirname, '..');
 const launchScript = 'scripts/run-henry-author-lane.mjs';
+const fixedEntry = 'scripts/henry-author.mjs';
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const json = value => JSON.stringify(value) + '\n';
 const read = async file => JSON.parse(await readFile(file, 'utf8'));
 
-async function fixture(t) {
+async function fixture(t,{fixed=false}={}) {
   const project = await mkdtemp(path.join(await realpath(tmpdir()), 'henry-fabricated-launch-'));
   t.after(() => rm(project, {recursive: true, force: true}));
   const automation = path.join(project, 'private-content', 'automation');
@@ -36,10 +37,14 @@ async function fixture(t) {
     console.log(JSON.stringify({pipeline: 'mhc-evidence-author/v2', state, action: 'none'}));
   `);
   const sourceRevision = 'a'.repeat(40);
-  const manifest = json({fabricated: 'manifest'});
+  const releaseLauncher = 'scripts/mhc-native-runtime-launcher.mjs';
+  const launcherBytes = await readFile(launcher);
+  const manifest = fixed ? json({schema_version:'mhc-native-runtime-manifest/v1',source_revision:sourceRevision,
+    files:[{path:releaseLauncher,sha256:launcherSha256,bytes:launcherBytes.length}]}) : json({fabricated:'manifest'});
   const manifestSha256 = hash(manifest);
   const release = sourceRevision + '-' + manifestSha256.slice(0, 16);
   await put(path.join(runtimeRoot, 'releases', release, 'manifest.json'), manifest);
+  if (fixed) await put(path.join(runtimeRoot,'releases',release,releaseLauncher),launcherBytes);
   const runtimeConfig = json({fabricated: 'config'});
   const configSha256 = hash(runtimeConfig);
   await put(path.join(runtimeRoot, `config-${configSha256}.json`), runtimeConfig);
@@ -52,8 +57,11 @@ async function fixture(t) {
     json({schema_version: 'mhc-author-preflight/v1', state: 'available', codexExecutable: executable,
       billingRoute: 'existing ChatGPT login; no API-key fallback', executableSha256}));
   const checkerSha256 = await put(path.join(automation, checkerPath), checker);
+  const entry = await readFile(path.join(root,fixedEntry));
   const recorderFiles = [['scripts/check-henry-author-gates.mjs', checker],
-    ...Array.from({length: 6}, (_, i) => [`scripts/fabricated-${i}.mjs`, '// FABRICATED helper\n'])];
+    ...Array.from({length: fixed ? 5 : 6}, (_, i) => [`scripts/fabricated-${i}.mjs`, '// FABRICATED helper\n'])];
+  if (fixed) recorderFiles.push([fixedEntry,entry],
+    ['scripts/lib/mhc-native-paths.mjs',await readFile(path.join(root,'scripts/lib/mhc-native-paths.mjs'))]);
   const recorderManifest = recorderFiles.map(([file, bytes]) => `${hash(bytes)}  ${file}\n`).join('');
   const recorderManifestSha256 = hash(recorderManifest);
   const recorderRoot = path.join(automation, 'henry-author-monitor', recorderManifestSha256);
@@ -65,13 +73,18 @@ async function fixture(t) {
     '--preflight-receipt', receiptId, '--preflight-receipt-sha256', receiptSha256];
   const config = {schemaVersion: 'henry-author-launch-config/v1', node: process.execPath, executable,
     receiptId, receiptSha256, runtime: {sourceRevision, manifestSha256, configSha256, launcherSha256},
-    bindingChecker: {path: checkerPath, sha256: checkerSha256},
+    bindingChecker: {path: fixed ? `henry-author-monitor/${recorderManifestSha256}/scripts/check-henry-author-gates.mjs` : checkerPath, sha256: checkerSha256},
     recorder: {manifestSha256: recorderManifestSha256, sha256: hash(checker)},
     packageSha256: Object.fromEntries(bundle.map(([file, bytes]) => [file, hash(bytes)])),
     argumentsByLane: {henry_primary: args('spark'), henry_recovery: args('luna')}};
   const bundleRoot = path.join(automation, 'henry-author-launch', hash(json(config)));
   await put(path.join(bundleRoot, 'config.json'), json(config));
   for (const [file, bytes] of bundle) await put(path.join(bundleRoot, file), bytes);
+  const pin = path.join(path.dirname(bundleRoot),'current.json');
+  if (fixed) {
+    await put(path.join(project,fixedEntry),entry);
+    await put(pin,json({schemaVersion:'henry-author-launch-pin/v1',bundleSha256:path.basename(bundleRoot),entrySha256:hash(entry)}));
+  }
   const primary = 'backfill-daily-bible-reader-henry';
   const recovery = 'backfill-daily-bible-reader-henry-luna-fallback';
   for (const id of [primary, recovery]) await mkdir(path.join(project, '.codex', 'automations', id), {recursive: true});
@@ -87,7 +100,17 @@ async function fixture(t) {
     assert.equal(child.status, result.code ? 1 : 0);
     return result;
   }
-  return {project, config, launcher, executable, bundleRoot, capture, evidence, runtimeRoot, automation, run, primary, recovery};
+  function runFixed(args, cwd=project) {
+    const child=spawnSync(process.execPath,[path.join(project,fixedEntry),...args],{cwd,encoding:'utf8',
+      env:{...process.env,NODE_OPTIONS:`--require "${fakeHome.split(path.sep).join('/')}"`}});
+    assert.ifError(child.error);
+    assert.equal(child.stderr,'');
+    const result=JSON.parse(child.stdout);
+    assert.equal(child.status,result.code?1:0);
+    return result;
+  }
+  return {project, config, launcher, executable, bundleRoot, capture, evidence, runtimeRoot, automation, run, runFixed,
+    primary, recovery, pin,releaseFile:path.join(runtimeRoot,'releases',release,releaseLauncher)};
 }
 
 test('the short command launches the exact pinned argv once per lane and saves the recorder heartbeat', async t => {
@@ -162,4 +185,87 @@ test('the manager requires both prompts and the fallback catch-up to use the sam
   } finally {
     db.close();
   }
+});
+
+test('the fixed project-root entry and read-only monitor reject mistyped paths and changed pins before launch',async t=>{
+  const f=await fixture(t,{fixed:true});
+  const {currentAuthorBindingError}=await import('../scripts/check-henry-author-gates.mjs');
+  const schedulerPath=path.join(f.project,'fabricated-scheduler.db');
+  const db=new DatabaseSync(schedulerPath);
+  db.exec('CREATE TABLE automations (id TEXT PRIMARY KEY, prompt TEXT NOT NULL)');
+  const set=db.prepare('INSERT OR REPLACE INTO automations VALUES (?, ?)');
+  const primary=`& '${f.config.node}' './${fixedEntry}' 'henry_primary'`;
+  const fallback=`& '${f.config.node}' './${fixedEntry}' 'henry_recovery'`;
+  const prompt=(workdir,...commands)=>[`Henry launcher project root: ${workdir}`,...commands,
+    'The following earlier instructions retain their unchanged safety, ownership and scope rules.'].join('\n');
+  const check=()=>currentAuthorBindingError({schedulerPath,runtimeRoot:f.runtimeRoot,executable:f.executable});
+  try {
+    set.run(f.primary,prompt(f.project,primary));
+    set.run(f.recovery,prompt(f.project,primary,fallback));
+    assert.equal(await check(),null);
+    assert.equal(f.runFixed(['--check']).code,null);
+    assert.equal(f.runFixed(['henry_primary'],f.bundleRoot).code,'HENRY_AUTHOR_LAUNCH_PATH_INVALID');
+    set.run(f.primary,prompt(f.project,primary.replace('henry-author.mjs','henry-authr.mjs')));
+    assert.equal(await check(),'HENRY_AUTHOR_LAUNCH_PATH_INVALID');
+    set.run(f.primary,prompt(path.join(f.project,'duplicate'),primary));
+    assert.equal(await check(),'HENRY_AUTHOR_LAUNCH_PATH_INVALID');
+    set.run(f.primary,prompt(f.project,primary));
+    const pin=await read(f.pin);
+    await writeFile(f.pin,json({...pin,bundleSha256:'c'.repeat(64)}));
+    assert.equal(f.runFixed(['henry_primary']).code,'HENRY_AUTHOR_LAUNCH_CONFIG_INVALID');
+    assert.equal(await check(),'HENRY_AUTHOR_LAUNCH_CONFIG_INVALID');
+    await writeFile(f.pin,json(pin));
+    const bytes=await readFile(f.releaseFile);
+    await writeFile(f.releaseFile,Buffer.concat([bytes,Buffer.from('\n')]));
+    assert.equal(f.runFixed(['henry_primary']).code,'HENRY_AUTHOR_RUNTIME_PIN_INVALID');
+    assert.equal(await check(),'HENRY_AUTHOR_RUNTIME_PIN_INVALID');
+    await assert.rejects(readFile(f.capture),{code:'ENOENT'});
+    await writeFile(f.releaseFile,bytes);
+    assert.equal(f.runFixed(['henry_primary']).heartbeat.lastOutcome,'no_op');
+    assert.equal(f.runFixed(['henry_recovery']).heartbeat.lastOutcome,'no_op');
+    const invocations=(await readFile(f.capture,'utf8')).trim().split('\n').map(JSON.parse);
+    assert.deepEqual(invocations,Object.values(f.config.argumentsByLane).map(args=>({args,cwd:f.project})));
+  } finally {db.close();}
+});
+
+test('the fixed recorder writes exact timeout and denial receipts and requires the matching owner decision',async t=>{
+  const f=await fixture(t,{fixed:true});
+  const lane='henry_recovery';
+  const originalManifest=json({readings:{'FABRICATED-READING':{metadataFileId:'FABRICATED_POINTER'}}});
+  const manifestPath=path.join(f.project,'private-content','private-manifest.json');
+  const stage=async result=>{
+    const cli=spawnSync(process.execPath,[path.join(root,'scripts/prepare-service-status.mjs'),'running',
+      'FABRICATED author heartbeat','', '--heartbeat',result.receiptPath],{cwd:f.project,encoding:'utf8'});
+    assert.ifError(cli.error);
+    assert.equal(cli.status,0,cli.stderr);
+    assert.equal(JSON.parse(cli.stdout).published,false);
+    const candidate=await read(path.join(f.automation,'staging','service-status','manifest-candidate.json'));
+    assert.deepEqual(candidate.readings,JSON.parse(originalManifest).readings);
+    assert.equal(await readFile(manifestPath,'utf8'),originalManifest);
+    return candidate.preparationStatus;
+  };
+  await writeFile(manifestPath,originalManifest);
+  const timeout=f.runFixed(['--record-approval',lane,'timeout']);
+  assert.equal(timeout.receipt.lastErrorCode,'HENRY_AUTHOR_APPROVAL_TIMEOUT');
+  assert.equal(timeout.receipt.approval,undefined);
+  assert.equal((await stage(timeout)).state,'blocked');
+  const denied=f.runFixed(['--record-approval',lane,'denied']);
+  assert.equal(denied.receipt.lastErrorCode,'HENRY_AUTHOR_APPROVAL_DENIED');
+  const date=denied.receipt.attemptedAt;
+  assert.equal(date,new Date(date).toISOString());
+  assert.deepEqual(denied.receipt.approval,{deniedAt:date});
+  assert.deepEqual(await read(denied.receiptPath),denied.receipt);
+  assert.equal((await stage(denied)).state,'approval_required');
+  assert.equal(f.runFixed([lane]).code,'HENRY_AUTHOR_OWNER_DECISION_REQUIRED');
+  const laterTimeout=f.runFixed(['--record-approval',lane,'timeout']);
+  assert.deepEqual(laterTimeout.receipt.approval,denied.receipt.approval);
+  assert.equal(f.runFixed([lane]).code,'HENRY_AUTHOR_OWNER_DECISION_REQUIRED');
+  assert.equal(f.runFixed(['--record-owner-decision',lane,timeout.receipt.attemptedAt,'approved','FABRICATED-reference']).code,
+    'HENRY_AUTHOR_OWNER_DECISION_INVALID');
+  await assert.rejects(readFile(f.capture),{code:'ENOENT'});
+  const decision=f.runFixed(['--record-owner-decision',lane,date,'approved','FABRICATED-owner-reply']);
+  assert.deepEqual(decision.receipt.approval,{deniedAt:date,decision:'approved',decidedAt:decision.receipt.attemptedAt});
+  const completed=f.runFixed([lane]);
+  assert.equal(completed.heartbeat.lastOutcome,'no_op');
+  assert.deepEqual(completed.heartbeat.approval,decision.receipt.approval);
 });

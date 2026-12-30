@@ -3,7 +3,7 @@ import {readFile} from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 import {advanceRunner,startRunner,withRunnerLock} from "./lib/mhc-native-runner.mjs";
-import {serviceContext,startV2,advanceV2,reviewWorkOrderV2,applyReviewV2,statusV2,editorialRepairV2,requestEditorialV2,migrateCurrentV2,reopenReviewV2} from "./lib/mhc-v2-service.mjs";
+import {serviceContext,startV2,advanceV2,reviewWorkOrderV2,applyReviewV2,statusV2,editorialRepairV2,requestEditorialV2,migrateCurrentV2,reopenReviewV2,recoverExpiredFallbackV2} from "./lib/mhc-v2-service.mjs";
 import {runAuthorSession,authorPreflight} from './lib/mhc-v2-author-session.mjs';
 import {recoverClientUpgrade} from './lib/mhc-v2-client-upgrade.mjs';
 import {assertNativeWriterAllowed} from './lib/mhc-native-supervisor-guard.mjs';
@@ -40,6 +40,11 @@ async function main(){
   const [command,...args]=process.argv.slice(2),ctx=await context();let result;
   activePipeline=ctx.config.pipeline_version;
   const reuseOptions=command==='author-run'?receiptReuseOptions(args):{};
+  if(activePipeline==='mhc-evidence-author/v2'&&command==='recover-expired-fallback'&&
+    (args.length!==4||args[0]!=='--reading'||args[2]!=='--event-sha256'||
+      !/^[A-Za-z0-9][A-Za-z0-9._:-]{2,159}$/.test(args[1]||'')||!/^[a-f0-9]{64}$/.test(args[3]||''))){
+    throw Error('V2_FALLBACK_RECOVERY_ARGUMENTS_INVALID');
+  }
   // Unlike withRunnerLock({readOnly:true}), this route must not write a lock or
   // create a missing job root. Keep its exact argument surface observation-only.
   if(activePipeline==='mhc-evidence-author/v2'&&command==='gen24-recovery'&&args[0]==='diagnose'){
@@ -50,7 +55,8 @@ async function main(){
   if(!['author-preflight','status'].includes(command))await assertNativeWriterAllowed(ctx);
   if(ctx.config.pipeline_version==='mhc-evidence-author/v2'){
     result=await withRunnerLock(ctx,async()=>{
-      const service=await serviceContext(ctx,{readOnly:['author-preflight','status'].includes(command)});
+      const service=await serviceContext(ctx,{readOnly:['author-preflight','status','recover-expired-fallback'].includes(command)});
+      if(command==='recover-expired-fallback')return recoverExpiredFallbackV2(service,args[1],args[3]);
       if(command==='author-preflight')return authorPreflight(service,{codexExecutable:option(args,'--codex-executable')}).then(({options,mcpNames,...receipt})=>receipt);
       if(command==='author-run')return runAuthorSession(service,{lane:option(args,'--lane'),codexExecutable:option(args,'--codex-executable'),maxReadings:args.includes('--max-readings')?Number(option(args,'--max-readings')):3,
         ...reuseOptions});

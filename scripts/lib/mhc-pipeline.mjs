@@ -859,6 +859,7 @@ function sourceCopyTextForAtom(sourceAtoms, atomId) {
 export function sourceCopyOverlapRisk({blurb, sourceTexts}) {
   const blurbTokens = sourceCopyTokens(blurb);
   let longestContiguousWords = 0;
+  let overlapStart = 0;
   for (const sourceText of sourceTexts || []) {
     const sourceTokens = sourceCopyTokens(sourceText);
     for (let blurbIndex = 0; blurbIndex < blurbTokens.length; blurbIndex += 1) {
@@ -866,13 +867,17 @@ export function sourceCopyOverlapRisk({blurb, sourceTexts}) {
         if (blurbTokens[blurbIndex] !== sourceTokens[sourceIndex]) continue;
         let length = 0;
         while (blurbTokens[blurbIndex + length] && blurbTokens[blurbIndex + length] === sourceTokens[sourceIndex + length]) length += 1;
-        longestContiguousWords = Math.max(longestContiguousWords, length);
+        if (length > longestContiguousWords) {
+          longestContiguousWords = length;
+          overlapStart = blurbIndex;
+        }
       }
     }
   }
   const ratio = blurbTokens.length ? longestContiguousWords / blurbTokens.length : 0;
   return {
     longestContiguousWords,
+    overlappingWords: blurbTokens.slice(overlapStart, overlapStart + longestContiguousWords).join(" "),
     blurbTokenCount: blurbTokens.length,
     ratio,
     risky: longestContiguousWords >= 8 || (longestContiguousWords >= 6 && ratio >= 0.35)
@@ -881,20 +886,31 @@ export function sourceCopyOverlapRisk({blurb, sourceTexts}) {
 
 export function validateSourceCopyRisk({records, sourceAtoms, pathPrefix = "$.records", requireCitedSource = false}) {
   const errors = [];
+  const findings = [];
+  const add = (message, overlappingWords) => {
+    errors.push(message);
+    findings.push({message, ...(overlappingWords && {overlappingWords})});
+  };
   (records || []).forEach((record, index) => {
     const path = `${pathPrefix}[${index}]`;
     const citedAtomIds = Array.isArray(record.source_atom_ids) ? record.source_atom_ids : [];
     const sourceTexts = citedAtomIds.map((atomId) => sourceCopyTextForAtom(sourceAtoms, atomId));
     if (requireCitedSource && (!citedAtomIds.length || sourceTexts.some((text) => typeof text !== "string"))) {
-      errors.push(`${path}.source_atom_ids: cited source material is unavailable for overlap validation`);
+      add(`${path}.source_atom_ids: cited source material is unavailable for overlap validation`);
       return;
     }
     const risk = sourceCopyOverlapRisk({blurb: record.blurb, sourceTexts: sourceTexts.filter((text) => typeof text === "string")});
     if (risk.risky) {
-      errors.push(`${path}.blurb: source-copy overlap words=${risk.longestContiguousWords} blurb_tokens=${risk.blurbTokenCount} ratio=${risk.ratio.toFixed(3)}`);
+      add(`${path}.blurb: source-copy overlap words=${risk.longestContiguousWords} blurb_tokens=${risk.blurbTokenCount} ratio=${risk.ratio.toFixed(3)}`, risk.overlappingWords);
     }
   });
-  return {valid: errors.length === 0, errors};
+  return {valid: errors.length === 0, errors, findings};
+}
+
+export function sourceIncludesOverlap(text, overlappingWords) {
+  if (typeof overlappingWords !== "string" || !overlappingWords ||
+      sourceCopyTokens(overlappingWords).join(" ") !== overlappingWords) return false;
+  return ` ${sourceCopyTokens(text).join(" ")} `.includes(` ${overlappingWords} `);
 }
 
 export function validateBookIntroOutput(output, {schema, units, bookId, expectedMetadata = {}}) {

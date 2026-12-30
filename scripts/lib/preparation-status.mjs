@@ -7,6 +7,18 @@ const HENRY_LANES = ["henry_primary", "henry_recovery"];
 const CANDIDATE_EXHAUSTED = "V2_CANDIDATE_EXHAUSTED";
 const readingIdPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{2,159}$/;
 const attemptTimePattern = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d{1,3})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/;
+const denialCode = 'HENRY_AUTHOR_APPROVAL_DENIED';
+const approvalSummary = 'A Henry author run was denied by automatic approval review.';
+const approvalAction = 'Open BibleApp Manager in Codex to record the owner’s decision.';
+
+function cleanAuthorApproval(value, latest) {
+  const utc = stamp => typeof stamp === 'string' && Number.isFinite(Date.parse(stamp)) &&
+    new Date(stamp).toISOString() === stamp && Date.parse(stamp) <= Date.parse(latest);
+  if (!value || !utc(value.deniedAt)) return null;
+  if (!Object.hasOwn(value, 'decision') && !Object.hasOwn(value, 'decidedAt')) return {deniedAt:value.deniedAt};
+  if (!['approved','declined'].includes(value.decision) || !utc(value.decidedAt) || value.decidedAt <= value.deniedAt) return null;
+  return {deniedAt:value.deniedAt,decision:value.decision,decidedAt:value.decidedAt};
+}
 
 function validReadingId(value) {
   return typeof value === "string" && readingIdPattern.test(value);
@@ -54,12 +66,14 @@ export function preparationHeartbeatPlan(previous, {now, heartbeat, carriedHeart
           !Number.isFinite(calendarTime.getTime()) || calendarTime.toISOString().slice(0, 19) !== match[1]) {
         throw invalid();
       }
+      if (Object.hasOwn(receipt,"approval") &&
+          (!HENRY_LANES.includes(receipt.lane) || !cleanAuthorApproval(receipt.approval,attemptedAt))) throw invalid();
       const priorTime = Date.parse(clean.lanes?.[receipt.lane]?.lastAttemptAt);
       if (time < priorTime || (carried && time === priorTime)) {
         if (carried) skippedCarriedHeartbeats.push({lane: receipt.lane, reason: "not_newer"});
         continue;
       }
-    }
+    } else if (Object.hasOwn(receipt,"approval")) throw invalid();
     updates.set(receipt.lane, {receipt, attemptedAt, carried});
   }
   return {updates, skippedCarriedHeartbeats};
@@ -78,6 +92,20 @@ export function preparationStatusCandidate(previous, options = {}) {
   const state = staleInvocation ? clean.state : options.state;
   const value = {...clean, schemaVersion: "preparation-status/v1", state,
     updatedAt: staleInvocation && !updates.size ? clean.updatedAt : now};
+  const approvals = {};
+  for (const lane of HENRY_LANES) {
+    const prior = cleanAuthorApproval(previous?.henryAuthorApprovals?.[lane],now);
+    const update = updates.get(lane);
+    const current = cleanAuthorApproval(update?.receipt.approval,update?.attemptedAt);
+    const newer = current && (!prior || current.deniedAt > prior.deniedAt ||
+      current.deniedAt === prior.deniedAt && current.decidedAt && (!prior.decidedAt || current.decidedAt > prior.decidedAt));
+    if (newer || prior) approvals[lane] = newer ? current : prior;
+  }
+  const unresolvedApproval = Object.values(approvals).some(row=>!row.decision);
+  const priorHenryApproval = HENRY_LANES.some(lane=>{
+    const row = cleanAuthorApproval(previous?.henryAuthorApprovals?.[lane],now);
+    return row && !row.decision;
+  });
   for (const field of ["summary", "action"]) {
     const text = (staleInvocation ? clean[field] : options[field] ?? clean[field]) ?? "";
     if (typeof text !== "string" || text.length > 240 || /[\u0000-\u001f]/.test(text)) throw new Error("PREPARATION_STATUS_INVALID");
@@ -93,7 +121,9 @@ export function preparationStatusCandidate(previous, options = {}) {
     const named = carried ? options.verifiedCarriedPublications?.get(lane) : options.verifiedPublication;
     const resolved = Boolean(incidentReadingId && named?.readingId === incidentReadingId &&
       named.status === "ready" && named.henryLayerStatus === "complete");
-    const retainBlock = lastBlocked && (["running", "no_op"].includes(receipt.lastOutcome) ||
+    const resolvedDenial = priorLane?.lastErrorCode === denialCode &&
+      receipt.approval?.deniedAt === approvals[lane]?.deniedAt && approvals[lane]?.decision === 'approved';
+    const retainBlock = !resolvedDenial && lastBlocked && (["running", "no_op"].includes(receipt.lastOutcome) ||
       exhausted && receipt.lastOutcome === "success") && !resolved;
     resolvedIncident ||= resolved;
     value.lanes = {...value.lanes, [lane]: retainBlock ? {...priorLane, lastAttemptAt: attemptedAt} : {
@@ -109,13 +139,26 @@ export function preparationStatusCandidate(previous, options = {}) {
   const legacyBlock = ["blocked", "approval_required"].includes(clean.state) && !Object.keys(clean.lanes || {}).length;
   if (legacyBlock || clean.blockerRequiresResolution) value.blockerRequiresResolution = staleInvocation || !options.resolveBlocker;
   if (["running", "ready"].includes(state) && (unresolvedLanes || value.blockerRequiresResolution)) {
-    value.state = clean.state === "approval_required" ? "approval_required" : "blocked";
+    value.state = clean.state === "approval_required" && (!priorHenryApproval || value.blockerRequiresResolution)
+      ? "approval_required" : "blocked";
     const keepPriorHeadline = ["blocked", "approval_required"].includes(clean.state) &&
-      (!resolvedIncident || value.blockerRequiresResolution || clean.state === "approval_required");
+      (!resolvedIncident || value.blockerRequiresResolution || clean.state === "approval_required") &&
+      (!priorHenryApproval || value.blockerRequiresResolution);
     value.summary = keepPriorHeadline && clean.summary || "A preparation lane has an unresolved failure.";
     value.action = keepPriorHeadline && clean.action || "";
   }
+  if (unresolvedApproval) {
+    value.state = "approval_required";
+    value.summary = approvalSummary;
+    value.action = approvalAction;
+  } else if (priorHenryApproval && !value.blockerRequiresResolution && value.state === "approval_required") {
+    value.state = unresolvedLanes ? "blocked" : "running";
+    value.summary = unresolvedLanes ? "A preparation lane has an unresolved failure." : "The Henry author decision was recorded.";
+    value.action = "";
+  }
   const result = core.preparationServiceStatus({preparationStatus: value}, {authorId: "dustin"});
+  // Private merge state: the reader receives the existing sanitized headline only.
+  if (Object.keys(approvals).length) result.henryAuthorApprovals = approvals;
   const receipt = invocation?.receipt;
   if (receipt?.buffer && !result.buffer) throw new Error("PREPARATION_BUFFER_INVALID");
   if (!staleInvocation && state === "ready" && (!result.buffer?.measurementComplete || result.buffer.status !== "ready")) {

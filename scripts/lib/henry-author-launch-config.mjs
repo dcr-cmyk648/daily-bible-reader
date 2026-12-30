@@ -53,7 +53,7 @@ export async function loadHenryAuthorLaunch(bundleRoot) {
     receiptPath: path.join(runtimeRoot, 'author-preflight', 'receipts', config.receiptId + '.json')};
 }
 
-export async function verifyHenryAuthorRuntime(config) {
+export async function verifyHenryAuthorRuntime(config,{verifyRelease=false}={}) {
   const code = 'HENRY_AUTHOR_RUNTIME_PIN_INVALID';
   const {runtimeRoot, runtime, launcher} = config;
   try {
@@ -63,11 +63,23 @@ export async function verifyHenryAuthorRuntime(config) {
     if (pointer.schema_version !== 'mhc-native-runtime-pointer/v1' || pointer.source_revision !== runtime.sourceRevision ||
         pointer.release !== release || pointer.manifest_sha256 !== runtime.manifestSha256 ||
         pointer.config_sha256 !== runtime.configSha256) throw Error();
-    await Promise.all([
+    const releaseRoot = path.join(runtimeRoot,'releases',release);
+    const [,manifestBytes] = await Promise.all([
       readPinned(runtimeRoot, launcher, runtime.launcherSha256, code),
-      readPinned(runtimeRoot, path.join(runtimeRoot, 'releases', release, 'manifest.json'), runtime.manifestSha256, code),
+      readPinned(runtimeRoot, path.join(releaseRoot,'manifest.json'), runtime.manifestSha256, code),
       readPinned(runtimeRoot, path.join(runtimeRoot, `config-${runtime.configSha256}.json`), runtime.configSha256, code)
     ]);
+    if (verifyRelease) {
+      const manifest = JSON.parse(manifestBytes);
+      const files = new Map(manifest.files.map(file=>[file.path,file]));
+      if (manifest.schema_version !== 'mhc-native-runtime-manifest/v1' || manifest.source_revision !== runtime.sourceRevision ||
+          files.size !== manifest.files.length || files.get('scripts/mhc-native-runtime-launcher.mjs')?.sha256 !== runtime.launcherSha256) throw Error(code);
+      for (const [name,entry] of files) {
+        if (!relativeFile.test(name) || name.split('/').some(part=>part==='.' || part==='..')) throw Error(code);
+        const bytes = await readPinned(releaseRoot,path.join(releaseRoot,name),entry.sha256,code);
+        if (bytes.length !== entry.bytes) throw Error(code);
+      }
+    }
   } catch {
     throw Error(code);
   }
@@ -82,7 +94,7 @@ export async function verifyHenryAuthorChecker({automationRoot, bindingChecker})
   return file;
 }
 
-export async function verifyHenryAuthorRecorder({automationRoot, recorder}) {
+export async function verifyHenryAuthorRecorder({automationRoot, recorder},{fixed=false}={}) {
   const code = 'HENRY_AUTHOR_RECORDER_PIN_INVALID';
   if (!digestPattern.test(recorder?.manifestSha256)) throw Error(code);
   const root = path.join(automationRoot, 'henry-author-monitor', recorder.manifestSha256);
@@ -90,8 +102,11 @@ export async function verifyHenryAuthorRecorder({automationRoot, recorder}) {
   const entries = bytes.toString('utf8').trimEnd().split(/\r?\n/).map(line => line.split('  '));
   const files = new Map(entries.map(([sha, file]) => [file, sha]));
   const entry = 'scripts/check-henry-author-gates.mjs';
-  if (files.size !== 7 || entries.length !== 7 || files.get(entry) !== recorder.sha256 ||
-      entries.some(parts => parts.length !== 2 || !relativeFile.test(parts[1]))) throw Error(code);
+  const expectedSize = fixed ? 8 : 7;
+  if (files.size !== expectedSize || entries.length !== expectedSize || files.get(entry) !== recorder.sha256 ||
+      fixed && !['scripts/henry-author.mjs','scripts/lib/mhc-native-paths.mjs'].every(file=>files.has(file)) ||
+      entries.some(parts => parts.length !== 2 || !relativeFile.test(parts[1]) ||
+        parts[1].split('/').some(part=>part==='.' || part==='..'))) throw Error(code);
   await Promise.all([...files].map(([file, sha]) => readPinned(root, path.join(root, file), sha, code)));
   return path.join(root, entry);
 }

@@ -57,7 +57,8 @@ export function primarySchedulerPath(args) {
 }
 
 function inspectPrimarySlot(now, schedulerPath) {
-  const root = path.join(homedir(), '.codex');
+  const root = process.env.HENRY_CODEX_HOME ?? path.join(homedir(), '.codex');
+  if (!path.isAbsolute(root)) throw Error('HENRY_PRIMARY_SLOT_ARGUMENTS_INVALID');
   const open = file => new DatabaseSync(path.join(root, file), { readOnly: true });
   const scheduler = open(schedulerPath);
   try {

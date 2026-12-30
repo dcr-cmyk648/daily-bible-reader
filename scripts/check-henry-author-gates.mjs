@@ -411,7 +411,9 @@ export async function currentAuthorBindingError({ schedulerPath, runtimeRoot, ex
 
 async function main() {
   const now = Date.now();
-  const automationRoot = path.join(homedir(), '.codex', 'automations');
+  const codexHome = process.env.HENRY_CODEX_HOME ?? path.join(homedir(), '.codex');
+  if (!path.isAbsolute(codexHome)) throw Error('HENRY_AUTHOR_GATE_ARGUMENTS_INVALID');
+  const automationRoot = path.join(codexHome, 'automations');
   const args = process.argv.slice(2);
   const pinnedBinding = args[0] === '--check-binding' && args.length === 4;
   const currentBinding = args[0] === '--check-current-binding' && args.length === 3;
@@ -420,7 +422,7 @@ async function main() {
     const code = pinnedBinding ? await authorBindingError({
       receiptPath: first, receiptSha256: second, executable: third
     }) : await currentAuthorBindingError({
-      schedulerPath: path.join(homedir(), '.codex', 'sqlite', 'codex.db'), runtimeRoot: first, executable: second
+      schedulerPath: path.join(codexHome, 'sqlite', 'codex.db'), runtimeRoot: first, executable: second
     });
     console.log(JSON.stringify({ schemaVersion: 'henry-author-binding-check/v1', state: code ? 'blocked' : 'available', code }));
     if (code) {

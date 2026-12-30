@@ -10,6 +10,9 @@ const test = require('node:test');
 const root = path.resolve(__dirname, '..');
 const launchScript = 'scripts/run-henry-author-lane.mjs';
 const fixedEntry = 'scripts/henry-author.mjs';
+const monitorEntries = ['scripts/check-henry-author-gates.mjs', 'scripts/check-henry-primary-slot.mjs',
+  'scripts/prepare-service-status.mjs', fixedEntry];
+const launchConfig = () => import('../scripts/lib/henry-author-launch-config.mjs');
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const json = value => JSON.stringify(value) + '\n';
 const read = async file => JSON.parse(await readFile(file, 'utf8'));
@@ -58,10 +61,10 @@ async function fixture(t,{fixed=false}={}) {
       billingRoute: 'existing ChatGPT login; no API-key fallback', executableSha256}));
   const checkerSha256 = await put(path.join(automation, checkerPath), checker);
   const entry = await readFile(path.join(root,fixedEntry));
-  const recorderFiles = [['scripts/check-henry-author-gates.mjs', checker],
-    ...Array.from({length: fixed ? 5 : 6}, (_, i) => [`scripts/fabricated-${i}.mjs`, '// FABRICATED helper\n'])];
-  if (fixed) recorderFiles.push([fixedEntry,entry],
-    ['scripts/lib/mhc-native-paths.mjs',await readFile(path.join(root,'scripts/lib/mhc-native-paths.mjs'))]);
+  const recorderFiles = fixed
+    ? await Promise.all((await launchConfig()).fixedMonitorFiles.map(async file => [file, await readFile(path.join(root, file))]))
+    : [['scripts/check-henry-author-gates.mjs', checker],
+      ...Array.from({length: 6}, (_, i) => [`scripts/fabricated-${i}.mjs`, '// FABRICATED helper\n'])];
   const recorderManifest = recorderFiles.map(([file, bytes]) => `${hash(bytes)}  ${file}\n`).join('');
   const recorderManifestSha256 = hash(recorderManifest);
   const recorderRoot = path.join(automation, 'henry-author-monitor', recorderManifestSha256);
@@ -110,8 +113,65 @@ async function fixture(t,{fixed=false}={}) {
     return result;
   }
   return {project, config, launcher, executable, bundleRoot, capture, evidence, runtimeRoot, automation, run, runFixed,
-    primary, recovery, pin,releaseFile:path.join(runtimeRoot,'releases',release,releaseLauncher)};
+    primary, recovery, pin, recorderRoot, releaseFile:path.join(runtimeRoot,'releases',release,releaseLauncher)};
 }
+
+test('the fixed roster is exactly the four monitor entries and their relative imports', async () => {
+  const {fixedMonitorFiles} = await launchConfig();
+  const closure = new Set(monitorEntries);
+  for (const file of closure) {
+    const source = await readFile(path.join(root, file), 'utf8');
+    const imports = source.matchAll(/(?:\bfrom\s*|\bimport\s*(?:\(\s*)?|\brequire\(\s*)['"](\.[^'"]+)['"]/g);
+    for (const [, relative] of imports) closure.add(path.posix.normalize(path.posix.join(path.posix.dirname(file), relative)));
+  }
+  assert.deepEqual([...fixedMonitorFiles].sort(), [...closure].sort());
+});
+
+test('all four real monitor entries run from the built monitor', async t => {
+  const f = await fixture(t, {fixed: true});
+  const home = path.join(f.project, '.codex');
+  await mkdir(path.join(home, 'sqlite'));
+  const db = new DatabaseSync(path.join(home, 'sqlite/codex.db'));
+  db.exec('CREATE TABLE automations (id TEXT, status TEXT, rrule TEXT, last_run_at INTEGER, next_run_at INTEGER);' +
+    'CREATE TABLE automation_runs (automation_id TEXT, thread_id TEXT, status TEXT, created_at INTEGER)');
+  db.close();
+  for (const id of [f.primary, f.recovery]) {
+    await writeFile(path.join(home, 'automations', id, 'memory.md'), '');
+  }
+  await writeFile(path.join(f.project, 'private-content/private-manifest.json'), json({readings: {}}));
+  const [gates, slot, status, entry] = monitorEntries;
+  const run = (file, args, cwd = f.project) => {
+    const result = spawnSync(process.execPath, [path.join(f.recorderRoot, file), ...args],
+      {cwd, encoding: 'utf8', env: {...process.env, HENRY_CODEX_HOME: home}});
+    assert.ifError(result.error);
+    return result;
+  };
+  assert.equal(run(gates, ['--read-gates']).status, 0);
+  assert.equal(run(slot, ['--desktop']).status, 0);
+  const staged = run(status, ['running', 'FABRICATED monitor check']);
+  assert.equal(staged.status, 0, staged.stderr);
+  assert.equal(JSON.parse(staged.stdout).candidatePrepared, true);
+  const unpinned = run(entry, ['--check'], f.recorderRoot);
+  assert.equal(unpinned.status, 1);
+  assert.equal(JSON.parse(unpinned.stdout).code, 'HENRY_AUTHOR_LAUNCH_PIN_INVALID');
+});
+
+test('fixed verification refuses extra, altered and missing monitor files', async t => {
+  const f = await fixture(t, {fixed: true});
+  const {verifyHenryAuthorRecorder} = await launchConfig();
+  const verify = () => verifyHenryAuthorRecorder({...f.config, automationRoot: f.automation}, {fixed: true});
+  const invalid = {message: 'HENRY_AUTHOR_RECORDER_PIN_INVALID'};
+  const extra = path.join(f.recorderRoot, 'scripts', 'fabricated-extra.mjs');
+  await verify();
+  await writeFile(extra, '// FABRICATED');
+  await assert.rejects(verify, invalid);
+  await rm(extra);
+  const helper = path.join(f.recorderRoot, 'scripts/lib/service-buffer.mjs');
+  await writeFile(helper, '// FABRICATED changed helper');
+  await assert.rejects(verify, invalid);
+  await rm(helper);
+  await assert.rejects(verify, invalid);
+});
 
 test('the short command launches the exact pinned argv once per lane and saves the recorder heartbeat', async t => {
   const f = await fixture(t);

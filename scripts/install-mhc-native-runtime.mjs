@@ -14,7 +14,14 @@ const sha=value=>createHash("sha256").update(value).digest("hex");
 const runtimeAppFiles=['app/shared/server-core.js','app/frontend/app.js','config/pages-pwa-public.json'];
 const scopes=["scripts","schemas","prompts","fixtures/pilot-content/plan.json","fixtures/pilot-content/app-config.json","config/active-calendar/celebration-bridge-long-term-active.json",...runtimeAppFiles];
 const usage="Usage: node scripts/install-mhc-native-runtime.mjs --project-root PATH --revision 40HEX --spark-automation-id ID --luna-automation-id ID";
-function options(args){const value={};for(let i=0;i<args.length;i+=2){if(!["--project-root","--revision","--spark-automation-id","--luna-automation-id","--pipeline","--recover-unstarted-transport"].includes(args[i])||!args[i+1])throw Error(usage);value[args[i].slice(2).replace(/-([a-z])/g,(_,c)=>c.toUpperCase())]=args[i+1];}if(value.pipeline&&!['v1','v2'].includes(value.pipeline))throw Error(usage);if(value.recoverUnstartedTransport&&value.pipeline!=='v2')throw Error(usage);return value;}
+function options(args){
+  const value={};
+  if(args[0]==='--stage-only'){value.stageOnly=true;args=args.slice(1);}
+  for(let i=0;i<args.length;i+=2){if(!["--project-root","--revision","--spark-automation-id","--luna-automation-id","--pipeline","--recover-unstarted-transport"].includes(args[i])||!args[i+1])throw Error(usage);value[args[i].slice(2).replace(/-([a-z])/g,(_,c)=>c.toUpperCase())]=args[i+1];}
+  if(value.pipeline&&!['v1','v2'].includes(value.pipeline))throw Error(usage);
+  if(value.recoverUnstartedTransport&&(value.pipeline!=='v2'||value.stageOnly))throw Error(usage);
+  return value;
+}
 function git(root,args){const result=spawnSync("git",args,{cwd:root,windowsHide:true,maxBuffer:32*1024*1024});if(result.status!==0)throw Error("Cannot verify committed runtime source.");return result.stdout;}
 async function atomic(file,bytes){const temp=`${file}.tmp-${process.pid}`;await writeFile(temp,bytes,{mode:0o600});await rename(temp,file);}
 async function assertNoActiveWake(runtimeRoot,schema){
@@ -75,11 +82,16 @@ async function main(){
       try{await writeFile(configFile,configBytes,{flag:"wx",mode:0o444});}catch(error){if(error.code!=="EEXIST"||!(await readFile(configFile)).equals(configBytes))throw error;}
       const launcher=path.join(runtimeRoot,"launcher.mjs"),launcherBytes=entries.find(e=>e.path==="scripts/mhc-native-runtime-launcher.mjs").bytes;
       await assertCanonicalPath(runtimeRoot,launcher,{allowMissing:true});
+      const pointer={schema_version:"mhc-native-runtime-pointer/v1",source_revision:opts.revision,release,manifest_sha256:manifestSha,config_sha256:configSha};
+      if(opts.stageOnly){
+        process.stdout.write(`${JSON.stringify({action:"staged",pointer})}\n`);
+        return;
+      }
       // Windows readonly attributes prevent replacement; the bootstrap remains
       // writable by its owner, while every executed release is hash verified.
       await chmod(launcher,0o600).catch(error=>{if(error.code!=="ENOENT")throw error;});await atomic(launcher,launcherBytes);
       await assertCanonicalPath(runtimeRoot,path.join(runtimeRoot,"current.json"),{allowMissing:true});
-      await atomic(path.join(runtimeRoot,"current.json"),Buffer.from(`${JSON.stringify({schema_version:"mhc-native-runtime-pointer/v1",source_revision:opts.revision,release,manifest_sha256:manifestSha,config_sha256:configSha},null,2)}\n`));
+      await atomic(path.join(runtimeRoot,"current.json"),Buffer.from(`${JSON.stringify(pointer,null,2)}\n`));
       process.stdout.write(`${JSON.stringify({action:"installed",sourceRevision:opts.revision,node:process.execPath,launcher,manifestSha256:manifestSha})}\n`);
     }finally{await rm(temp,{recursive:true,force:true}).catch(()=>{});}
   });

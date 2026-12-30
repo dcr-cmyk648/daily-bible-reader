@@ -1,10 +1,23 @@
 import { createHash } from 'node:crypto';
-import { lstat, readFile } from 'node:fs/promises';
+import { lstat, readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { assertCanonicalPath } from './mhc-native-paths.mjs';
 
 export const authorLanes = {henry_primary: 'spark', henry_recovery: 'luna'};
 export const launchScript = 'scripts/run-henry-author-lane.mjs';
+export const fixedMonitorFiles = Object.freeze([
+  'app/frontend/app.js',
+  'app/shared/server-core.js',
+  'scripts/check-henry-author-gates.mjs',
+  'scripts/check-henry-primary-slot.mjs',
+  'scripts/henry-author.mjs',
+  'scripts/prepare-service-status.mjs',
+  'scripts/lib/henry-author-launch-config.mjs',
+  'scripts/lib/live-horizon-health.mjs',
+  'scripts/lib/mhc-native-paths.mjs',
+  'scripts/lib/preparation-status.mjs',
+  'scripts/lib/service-buffer.mjs'
+]);
 const digestPattern = /^[a-f0-9]{64}$/;
 const relativeFile = /^(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9._-]+$/;
 const packageFiles = [launchScript, 'scripts/lib/henry-author-launch-config.mjs', 'scripts/lib/mhc-native-paths.mjs'];
@@ -102,11 +115,32 @@ export async function verifyHenryAuthorRecorder({automationRoot, recorder},{fixe
   const entries = bytes.toString('utf8').trimEnd().split(/\r?\n/).map(line => line.split('  '));
   const files = new Map(entries.map(([sha, file]) => [file, sha]));
   const entry = 'scripts/check-henry-author-gates.mjs';
-  const expectedSize = fixed ? 8 : 7;
+  const expectedSize = fixed ? fixedMonitorFiles.length : 7;
   if (files.size !== expectedSize || entries.length !== expectedSize || files.get(entry) !== recorder.sha256 ||
-      fixed && !['scripts/henry-author.mjs','scripts/lib/mhc-native-paths.mjs'].every(file=>files.has(file)) ||
+      fixed && !fixedMonitorFiles.every(file => files.has(file)) ||
       entries.some(parts => parts.length !== 2 || !relativeFile.test(parts[1]) ||
         parts[1].split('/').some(part=>part==='.' || part==='..'))) throw Error(code);
   await Promise.all([...files].map(([file, sha]) => readPinned(root, path.join(root, file), sha, code)));
+  if (fixed) {
+    try {
+      await verifyMonitorTree(root, [...fixedMonitorFiles, 'sha256.txt']);
+    } catch {
+      throw Error(code);
+    }
+  }
   return path.join(root, entry);
+}
+
+async function verifyMonitorTree(root, expected) {
+  const names = new Set(expected.map(file => file.split('/')[0]));
+  const entries = await readdir(root, {withFileTypes: true});
+  if (entries.length !== names.size) throw Error();
+  for (const entry of entries) {
+    if (!names.has(entry.name)) throw Error();
+    const children = expected.filter(file => file.startsWith(entry.name + '/'));
+    if (children.length) {
+      if (!entry.isDirectory()) throw Error();
+      await verifyMonitorTree(path.join(root, entry.name), children.map(file => file.slice(entry.name.length + 1)));
+    } else if (!entry.isFile()) throw Error();
+  }
 }
